@@ -1,0 +1,311 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.CloudQueue
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.NewReleases
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.NewReleases
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.ui.components.BuildPushProgressDialog
+import com.example.ui.screens.BuildsScreen
+import com.example.ui.screens.GitHubScreen
+import com.example.ui.screens.ReleasesScreen
+import com.example.ui.screens.StudioScreen
+import com.example.ui.theme.ApkForgeTheme
+import com.example.ui.viewmodel.ApkForgeViewModel
+
+object ForgeRoutes {
+    const val STUDIO = "studio"
+    const val BUILDS = "builds"
+    const val RELEASES = "releases"
+    const val GITHUB = "github"
+}
+
+private data class NavTabItem(
+    val route: String,
+    val labelRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+)
+
+private val NAV_TABS = listOf(
+    NavTabItem(ForgeRoutes.STUDIO, R.string.nav_studio, Icons.Rounded.Build, Icons.Outlined.Build, "nav_studio"),
+    NavTabItem(ForgeRoutes.BUILDS, R.string.nav_builds, Icons.Rounded.CloudQueue, Icons.Outlined.CloudQueue, "nav_builds"),
+    NavTabItem(ForgeRoutes.RELEASES, R.string.nav_releases, Icons.Rounded.NewReleases, Icons.Outlined.NewReleases, "nav_releases"),
+    NavTabItem(ForgeRoutes.GITHUB, R.string.nav_github, Icons.Rounded.Hub, Icons.Outlined.Hub, "nav_github")
+)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            var isDarkTheme by remember { mutableStateOf(true) }
+            ApkForgeTheme(darkTheme = isDarkTheme) {
+                ApkForgeApp(
+                    isDarkTheme = isDarkTheme,
+                    onToggleTheme = { isDarkTheme = !isDarkTheme }
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ApkForgeApp(
+    isDarkTheme: Boolean,
+    onToggleTheme: () -> Unit,
+    viewModel: ApkForgeViewModel = viewModel()
+) {
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route ?: ForgeRoutes.STUDIO
+
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val config by viewModel.config.collectAsStateWithLifecycle()
+    val savedProjects by viewModel.savedProjects.collectAsStateWithLifecycle()
+    val githubToken by viewModel.githubToken.collectAsStateWithLifecycle()
+    val githubUser by viewModel.githubUser.collectAsStateWithLifecycle()
+    val userRepos by viewModel.userRepos.collectAsStateWithLifecycle()
+    val activeRepo by viewModel.activeRepo.collectAsStateWithLifecycle()
+    val isConnectingGitHub by viewModel.isConnectingGitHub.collectAsStateWithLifecycle()
+    val githubError by viewModel.githubError.collectAsStateWithLifecycle()
+    val pushProgress by viewModel.pushProgress.collectAsStateWithLifecycle()
+    val workflowRuns by viewModel.workflowRuns.collectAsStateWithLifecycle()
+    val isLoadingRuns by viewModel.isLoadingRuns.collectAsStateWithLifecycle()
+    val runsError by viewModel.runsError.collectAsStateWithLifecycle()
+    val selectedRunJobs by viewModel.selectedRunJobs.collectAsStateWithLifecycle()
+    val isLoadingJobs by viewModel.isLoadingJobs.collectAsStateWithLifecycle()
+    val autoPollBuilds by viewModel.autoPollBuilds.collectAsStateWithLifecycle()
+    val releases by viewModel.releases.collectAsStateWithLifecycle()
+    val releasesRepoQuery by viewModel.releasesRepoQuery.collectAsStateWithLifecycle()
+    val isLoadingReleases by viewModel.isLoadingReleases.collectAsStateWithLifecycle()
+    val releasesError by viewModel.releasesError.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        viewModel.uiMessages.collect { message ->
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    val navigateTo: (String) -> Unit = { route ->
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp
+
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = MaterialTheme.colorScheme.background,
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            topBar = {
+                CenterAlignedTopAppBar(
+                    title = {
+                        Text(
+                            text = stringResource(id = R.string.app_name),
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = onToggleTheme,
+                            modifier = Modifier.testTag("toggle_theme_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                contentDescription = "Toggle light or dark theme"
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    )
+                )
+            },
+            bottomBar = {
+                if (!useRail) {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        windowInsets = WindowInsets.navigationBars
+                    ) {
+                        NAV_TABS.forEach { tab ->
+                            val selected = currentRoute == tab.route
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { navigateTo(tab.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = stringResource(tab.labelRes)
+                                    )
+                                },
+                                label = { Text(stringResource(tab.labelRes)) },
+                                modifier = Modifier.testTag(tab.testTag)
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (useRail) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxHeight()
+                    ) {
+                        NAV_TABS.forEach { tab ->
+                            val selected = currentRoute == tab.route
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { navigateTo(tab.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = stringResource(tab.labelRes)
+                                    )
+                                },
+                                label = { Text(stringResource(tab.labelRes)) },
+                                modifier = Modifier.testTag(tab.testTag)
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .weight(1f),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = ForgeRoutes.STUDIO,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 840.dp)
+                    ) {
+                        composable(ForgeRoutes.STUDIO) {
+                            StudioScreen(
+                                config = config,
+                                githubUser = githubUser,
+                                activeRepo = activeRepo,
+                                viewModel = viewModel,
+                                onNavigateToGitHub = { navigateTo(ForgeRoutes.GITHUB) }
+                            )
+                        }
+                        composable(ForgeRoutes.BUILDS) {
+                            BuildsScreen(
+                                activeRepo = activeRepo,
+                                runs = workflowRuns,
+                                isLoading = isLoadingRuns,
+                                error = runsError,
+                                autoPoll = autoPollBuilds,
+                                selectedRunJobs = selectedRunJobs,
+                                isLoadingJobs = isLoadingJobs,
+                                viewModel = viewModel,
+                                onNavigateToReleases = {
+                                    viewModel.refreshReleases()
+                                    navigateTo(ForgeRoutes.RELEASES)
+                                },
+                                onNavigateToGitHub = { navigateTo(ForgeRoutes.GITHUB) }
+                            )
+                        }
+                        composable(ForgeRoutes.RELEASES) {
+                            ReleasesScreen(
+                                repoQuery = releasesRepoQuery,
+                                releases = releases,
+                                isLoading = isLoadingReleases,
+                                error = releasesError,
+                                savedProjects = savedProjects,
+                                viewModel = viewModel,
+                                onProjectLoaded = { navigateTo(ForgeRoutes.STUDIO) }
+                            )
+                        }
+                        composable(ForgeRoutes.GITHUB) {
+                            GitHubScreen(
+                                token = githubToken,
+                                user = githubUser,
+                                repos = userRepos,
+                                activeRepo = activeRepo,
+                                isConnecting = isConnectingGitHub,
+                                error = githubError,
+                                viewModel = viewModel
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    BuildPushProgressDialog(
+        progress = pushProgress,
+        onDismiss = { viewModel.dismissPushProgress() },
+        onViewBuildsTab = { navigateTo(ForgeRoutes.BUILDS) }
+    )
+}

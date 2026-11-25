@@ -1,0 +1,6 @@
+{
+  "name": "APK Forge",
+  "description": "Mobile Web-to-APK and Project-to-APK builder powered by GitHub Actions and GitHub Releases.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

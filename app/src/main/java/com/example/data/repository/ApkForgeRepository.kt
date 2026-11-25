@@ -1,0 +1,303 @@
+package com.example.data.repository
+
+import android.app.DownloadManager
+import android.content.Context
+import android.net.Uri
+import android.os.Environment
+import com.example.data.generator.AndroidProjectGenerator
+import com.example.data.local.ProjectDao
+import com.example.data.local.ProjectEntity
+import com.example.data.local.SettingsDataStore
+import com.example.data.model.AppBuildConfig
+import com.example.data.model.BuildPushProgress
+import com.example.data.model.CreateRepoRequest
+import com.example.data.model.GitHubRelease
+import com.example.data.model.GitHubRepo
+import com.example.data.model.GitHubUser
+import com.example.data.model.PutFileRequest
+import com.example.data.model.ReleaseAsset
+import com.example.data.model.WorkflowJob
+import com.example.data.model.WorkflowRun
+import com.example.data.remote.GitHubClientProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+
+class ApkForgeRepository(
+    private val context: Context,
+    private val projectDao: ProjectDao,
+    private val settingsStore: SettingsDataStore
+) {
+
+    val savedProjects: Flow<List<AppBuildConfig>> =
+        projectDao.observeAllProjects().map { list -> list.map { it.toDomain() } }
+
+    val githubToken: Flow<String> = settingsStore.githubToken
+    val activeRepo: Flow<String> = settingsStore.activeRepo
+    val publicReleaseRepo: Flow<String> = settingsStore.publicReleaseRepo
+
+    suspend fun saveProject(config: AppBuildConfig): Long {
+        return projectDao.upsertProject(ProjectEntity.fromDomain(config))
+    }
+
+    suspend fun deleteProject(id: Long) {
+        projectDao.deleteProjectById(id)
+    }
+
+    suspend fun saveGithubToken(token: String) = settingsStore.saveGithubToken(token)
+    suspend fun clearGithubToken() = settingsStore.clearGithubToken()
+    suspend fun saveActiveRepo(fullName: String) = settingsStore.saveActiveRepo(fullName)
+    suspend fun savePublicReleaseRepo(fullName: String) = settingsStore.savePublicReleaseRepo(fullName)
+
+    suspend fun validateAndFetchUser(token: String): Result<GitHubUser> = withContext(Dispatchers.IO) {
+        runCatching {
+            val api = GitHubClientProvider.createService(token)
+            api.getAuthenticatedUser()
+        }
+    }
+
+    suspend fun fetchUserRepos(token: String): Result<List<GitHubRepo>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val api = GitHubClientProvider.createService(token)
+            api.getUserRepos()
+        }
+    }
+
+    suspend fun createBuilderRepo(
+        token: String,
+        repoName: String,
+        isPrivate: Boolean
+    ): Result<GitHubRepo> = withContext(Dispatchers.IO) {
+        runCatching {
+            val api = GitHubClientProvider.createService(token)
+            api.createRepo(
+                CreateRepoRequest(
+                    name = repoName.trim().replace(Regex("[^a-zA-Z0-9._-]"), "-"),
+                    description = "Android APK built with APK Forge via GitHub Actions Releases",
+                    private = isPrivate,
+                    autoInit = true
+                )
+            )
+        }
+    }
+
+    suspend fun fetchWorkflowRuns(
+        token: String,
+        repoFullName: String
+    ): Result<List<WorkflowRun>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val (owner, repo) = splitRepo(repoFullName)
+            val api = GitHubClientProvider.createService(token.ifBlank { null })
+            api.getWorkflowRuns(owner, repo).workflowRuns
+        }
+    }
+
+    suspend fun fetchWorkflowJobs(
+        token: String,
+        repoFullName: String,
+        runId: Long
+    ): Result<List<WorkflowJob>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val (owner, repo) = splitRepo(repoFullName)
+            val api = GitHubClientProvider.createService(token.ifBlank { null })
+            api.getWorkflowJobs(owner, repo, runId).jobs
+        }
+    }
+
+    suspend fun rerunWorkflow(
+        token: String,
+        repoFullName: String,
+        runId: Long
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val (owner, repo) = splitRepo(repoFullName)
+            val api = GitHubClientProvider.createService(token)
+            val response = api.rerunWorkflow(owner, repo, runId)
+            if (!response.isSuccessful) {
+                error("Re-run failed with HTTP ${response.code()}")
+            }
+        }
+    }
+
+    suspend fun cancelWorkflow(
+        token: String,
+        repoFullName: String,
+        runId: Long
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val (owner, repo) = splitRepo(repoFullName)
+            val api = GitHubClientProvider.createService(token)
+            val response = api.cancelWorkflow(owner, repo, runId)
+            if (!response.isSuccessful) {
+                error("Cancel failed with HTTP ${response.code()}")
+            }
+        }
+    }
+
+    suspend fun fetchReleases(
+        token: String?,
+        repoFullName: String
+    ): Result<List<GitHubRelease>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val (owner, repo) = splitRepo(repoFullName)
+            val api = GitHubClientProvider.createService(token?.ifBlank { null })
+            api.getReleases(owner, repo)
+        }
+    }
+
+    fun pushAndBuildOnGitHub(
+        token: String,
+        config: AppBuildConfig,
+        selectedRepoFullName: String
+    ): Flow<BuildPushProgress> = flow {
+        val logs = mutableListOf<String>()
+        emit(
+            BuildPushProgress(
+                isRunning = true,
+                currentStep = 0,
+                totalSteps = 1,
+                statusMessage = "Connecting to GitHub...",
+                logs = listOf("Authenticating with GitHub REST API...")
+            )
+        )
+
+        try {
+            val api = GitHubClientProvider.createService(token)
+            val user = api.getAuthenticatedUser()
+            logs += "Authenticated as @${user.login}"
+
+            val targetRepo: GitHubRepo = if (selectedRepoFullName.contains("/")) {
+                val (owner, repo) = splitRepo(selectedRepoFullName)
+                logs += "Using repository $owner/$repo"
+                api.getRepo(owner, repo)
+            } else {
+                val newRepoName = "apkforge-${config.safeSlug}"
+                logs += "Provisioning repository ${user.login}/$newRepoName..."
+                runCatching {
+                    api.getRepo(user.login, newRepoName)
+                }.getOrElse {
+                    val created = api.createRepo(
+                        CreateRepoRequest(
+                            name = newRepoName,
+                            description = "Android APK (${config.appName}) generated by APK Forge",
+                            private = false,
+                            autoInit = true
+                        )
+                    )
+                    // Allow GitHub to initialize default branch
+                    delay(1500)
+                    created
+                }
+            }
+
+            settingsStore.saveActiveRepo(targetRepo.fullName)
+            val (owner, repo) = splitRepo(targetRepo.fullName)
+            val branch = targetRepo.defaultBranch
+
+            val generatedFiles = AndroidProjectGenerator.generateProjectFiles(context, config)
+            val total = generatedFiles.size
+            logs += "Generated ${generatedFiles.size} Android & GitHub Actions files."
+
+            emit(
+                BuildPushProgress(
+                    isRunning = true,
+                    currentStep = 0,
+                    totalSteps = total,
+                    statusMessage = "Pushing Android project to ${targetRepo.fullName}...",
+                    logs = logs.toList(),
+                    repoHtmlUrl = targetRepo.htmlUrl
+                )
+            )
+
+            generatedFiles.forEachIndexed { index, file ->
+                emit(
+                    BuildPushProgress(
+                        isRunning = true,
+                        currentStep = index + 1,
+                        totalSteps = total,
+                        currentFile = file.path,
+                        statusMessage = "Uploading ${file.path} (${index + 1}/$total)",
+                        logs = logs.toList(),
+                        repoHtmlUrl = targetRepo.htmlUrl
+                    )
+                )
+
+                val existingSha = runCatching {
+                    val resp = api.getFileContent(owner, repo, file.path, branch)
+                    if (resp.isSuccessful) resp.body()?.sha else null
+                }.getOrNull()
+
+                api.putFileContent(
+                    owner = owner,
+                    repo = repo,
+                    path = file.path,
+                    request = PutFileRequest(
+                        message = "APK Forge: update ${file.path} (${config.releaseTag})",
+                        content = file.toBase64(),
+                        sha = existingSha,
+                        branch = branch
+                    )
+                )
+                logs += "✓ ${file.path}"
+            }
+
+            logs += "Push complete! GitHub Actions workflow triggered on branch '$branch'."
+            logs += "Compiled APK will be published to Releases under tag '${config.releaseTag}-b*'."
+
+            emit(
+                BuildPushProgress(
+                    isRunning = false,
+                    currentStep = total,
+                    totalSteps = total,
+                    statusMessage = "Build triggered on GitHub Actions!",
+                    logs = logs.toList(),
+                    isSuccess = true,
+                    repoHtmlUrl = targetRepo.htmlUrl,
+                    actionsUrl = "${targetRepo.htmlUrl}/actions",
+                    releaseTag = config.releaseTag
+                )
+            )
+        } catch (e: Exception) {
+            val message = e.localizedMessage ?: "Failed to push project to GitHub"
+            logs += "✗ Error: $message"
+            emit(
+                BuildPushProgress(
+                    isRunning = false,
+                    statusMessage = "Build push failed",
+                    logs = logs.toList(),
+                    isSuccess = false,
+                    errorMessage = message
+                )
+            )
+        }
+    }.flowOn(Dispatchers.IO)
+
+    fun enqueueAssetDownload(asset: ReleaseAsset): Result<Long> = runCatching {
+        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        val request = DownloadManager.Request(Uri.parse(asset.browserDownloadUrl)).apply {
+            setTitle(asset.name)
+            setDescription("Downloading release asset from GitHub")
+            setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, asset.name)
+            setAllowedOverMetered(true)
+            setAllowedOverRoaming(true)
+        }
+        dm.enqueue(request)
+    }
+
+    private fun splitRepo(fullName: String): Pair<String, String> {
+        val cleaned = fullName.trim()
+            .removePrefix("https://github.com/")
+            .removePrefix("http://github.com/")
+            .trim('/')
+        val parts = cleaned.split('/')
+        require(parts.size >= 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+            "Repository must be in 'owner/repo' format"
+        }
+        return parts[0] to parts[1]
+    }
+}

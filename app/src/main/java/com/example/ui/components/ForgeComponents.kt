@@ -1,0 +1,512 @@
+package com.example.ui.components
+
+import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.RocketLaunch
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.data.model.AppBuildConfig
+import com.example.data.model.BuildPushProgress
+import com.example.data.model.SourceType
+import com.example.ui.theme.ForgeAmber
+import com.example.ui.theme.ForgeAmberContainer
+import com.example.ui.theme.ForgeCoral
+import com.example.ui.theme.ForgeCoralContainer
+import com.example.ui.theme.ForgeEmerald
+import com.example.ui.theme.ForgeEmeraldContainer
+import com.example.ui.theme.ForgeIndigo
+import com.example.ui.theme.ForgeIndigoContainer
+import com.example.ui.theme.JetBrainsMonoFamily
+
+@Composable
+fun ForgeSectionCard(
+    modifier: Modifier = Modifier,
+    title: String? = null,
+    subtitle: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            if (title != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (!subtitle.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (trailing != null) {
+                        trailing()
+                    }
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+            }
+            content()
+        }
+    }
+}
+
+@Composable
+fun BuildStatusPill(
+    status: String?,
+    conclusion: String?,
+    modifier: Modifier = Modifier
+) {
+    val (label, bg, fg, icon) = when {
+        status == "in_progress" -> Quad("Building", ForgeIndigoContainer, ForgeIndigo, Icons.Rounded.Sync)
+        status == "queued" || status == "waiting" -> Quad("Queued", ForgeAmberContainer, ForgeAmber, Icons.Rounded.Schedule)
+        conclusion == "success" -> Quad("Success", ForgeEmeraldContainer, ForgeEmerald, Icons.Rounded.CheckCircle)
+        conclusion == "failure" || conclusion == "timed_out" -> Quad("Failed", ForgeCoralContainer, ForgeCoral, Icons.Rounded.Error)
+        conclusion == "cancelled" -> Quad("Cancelled", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant, Icons.Rounded.Close)
+        else -> Quad(status ?: "Unknown", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant, Icons.Rounded.Schedule)
+    }
+
+    val animatedBg by animateColorAsState(bg, label = "pillBg")
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(50),
+        color = animatedBg,
+        border = BorderStroke(1.dp, fg.copy(alpha = 0.35f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = fg,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = fg,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun WebPreviewDialog(
+    config: AppBuildConfig,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = config.appName.ifBlank { "WebView Preview" },
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = when (config.sourceType) {
+                                SourceType.WEB_URL -> config.websiteUrl
+                                SourceType.HTML_CODE -> "Inline HTML Preview"
+                                SourceType.PROJECT_ZIP -> "ZIP Bundle (${config.zipFileName})"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("close_preview_button")
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close preview")
+                    }
+                }
+
+                AndroidView(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            settings.javaScriptEnabled = config.jsEnabled
+                            settings.domStorageEnabled = config.domStorageEnabled
+                            settings.setSupportZoom(config.zoomEnabled)
+                            settings.builtInZoomControls = config.zoomEnabled
+                            settings.displayZoomControls = false
+                            webViewClient = WebViewClient()
+
+                            when (config.sourceType) {
+                                SourceType.WEB_URL -> {
+                                    val raw = config.websiteUrl.trim()
+                                    val url = if (raw.startsWith("http://") || raw.startsWith("https://")) {
+                                        raw
+                                    } else {
+                                        "https://$raw"
+                                    }
+                                    loadUrl(url)
+                                }
+                                SourceType.HTML_CODE, SourceType.PROJECT_ZIP -> {
+                                    loadDataWithBaseURL(
+                                        null,
+                                        config.htmlContent.ifBlank { AppBuildConfig.DEFAULT_HTML_TEMPLATE },
+                                        "text/html",
+                                        "UTF-8",
+                                        null
+                                    )
+                                }
+                            }
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun WorkflowYamlDialog(
+    yaml: String,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Column(modifier = Modifier.padding(18.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "GitHub Actions Workflow",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        Text(
+                            text = ".github/workflows/apkforge-release.yml",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("workflow.yml", yaml))
+                        },
+                        modifier = Modifier.testTag("copy_yaml_button")
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy workflow YAML")
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("close_yaml_button")
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close YAML dialog")
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 180.dp, max = 420.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.background)
+                        .padding(12.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = yaml,
+                        fontFamily = JetBrainsMonoFamily,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun BuildPushProgressDialog(
+    progress: BuildPushProgress,
+    onDismiss: () -> Unit,
+    onViewBuildsTab: () -> Unit
+) {
+    val context = LocalContext.current
+    if (!progress.isRunning && !progress.isSuccess && progress.errorMessage == null && progress.logs.isEmpty()) {
+        return
+    }
+
+    Dialog(onDismissRequest = { if (!progress.isRunning) onDismiss() }) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(
+                                when {
+                                    progress.isSuccess -> ForgeEmeraldContainer
+                                    progress.errorMessage != null -> ForgeCoralContainer
+                                    else -> ForgeIndigoContainer
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = when {
+                                progress.isSuccess -> Icons.Rounded.CheckCircle
+                                progress.errorMessage != null -> Icons.Rounded.Error
+                                else -> Icons.Rounded.RocketLaunch
+                            },
+                            contentDescription = null,
+                            tint = when {
+                                progress.isSuccess -> ForgeEmerald
+                                progress.errorMessage != null -> ForgeCoral
+                                else -> ForgeIndigo
+                            }
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = when {
+                                progress.isSuccess -> "GitHub Build Triggered!"
+                                progress.errorMessage != null -> "Push Failed"
+                                else -> "Forging on GitHub..."
+                            },
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        Text(
+                            text = progress.statusMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                if (progress.totalSteps > 0) {
+                    val fraction = (progress.currentStep.toFloat() / progress.totalSteps.toFloat()).coerceIn(0f, 1f)
+                    LinearProgressIndicator(
+                        progress = { fraction },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(50))
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "${progress.currentStep} / ${progress.totalSteps} files committed",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else if (progress.isRunning) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(50))
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 120.dp, max = 220.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.background)
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    items(progress.logs) { line ->
+                        Text(
+                            text = line,
+                            fontFamily = JetBrainsMonoFamily,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (line.startsWith("✓")) ForgeEmerald
+                            else if (line.startsWith("✗")) ForgeCoral
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (!progress.isRunning) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (!progress.actionsUrl.isNullOrBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(progress.actionsUrl))
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("open_github_actions_btn")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.OpenInNew,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("GitHub")
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                onDismiss()
+                                if (progress.isSuccess) onViewBuildsTab()
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("progress_done_btn")
+                        ) {
+                            Text(if (progress.isSuccess) "Monitor Build" else "Close")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fun formatFileSize(bytes: Long): String {
+    return when {
+        bytes < 1024 -> "$bytes B"
+        bytes < 1024 * 1024 -> "${bytes / 1024} KB"
+        else -> String.format("%.1f MB", bytes / (1024.0 * 1024.0))
+    }
+}
