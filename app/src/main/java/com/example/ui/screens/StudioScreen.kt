@@ -14,6 +14,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -36,14 +38,17 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RocketLaunch
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -70,6 +75,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -78,20 +84,24 @@ import com.example.data.model.AppBuildConfig
 import com.example.data.model.BuildTarget
 import com.example.data.model.GitHubUser
 import com.example.data.model.ScreenOrientationMode
+import com.example.data.model.SigningMode
 import com.example.data.model.SourceType
 import com.example.ui.components.ForgeSectionCard
 import com.example.ui.components.WebPreviewDialog
 import com.example.ui.components.WorkflowYamlDialog
 import com.example.ui.theme.ForgeEmerald
+import com.example.ui.theme.ForgeEmeraldContainer
 import com.example.ui.theme.ForgeIndigo
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.viewmodel.ApkForgeViewModel
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StudioScreen(
     config: AppBuildConfig,
     githubUser: GitHubUser?,
     activeRepo: String,
+    isBuildingInstantApk: Boolean,
     viewModel: ApkForgeViewModel,
     onNavigateToGitHub: () -> Unit,
     modifier: Modifier = Modifier
@@ -99,6 +109,9 @@ fun StudioScreen(
     val context = LocalContext.current
     var showPreview by remember { mutableStateOf(false) }
     var showYaml by remember { mutableStateOf(false) }
+    var showSplashSettings by remember { mutableStateOf(false) }
+    var showAdvancedWebView by remember { mutableStateOf(false) }
+    var showSigningSettings by remember { mutableStateOf(false) }
     var showMonetization by remember { mutableStateOf(false) }
 
     val iconPickerLauncher = rememberLauncherForActivityResult(
@@ -129,6 +142,21 @@ fun StudioScreen(
                 }
             }
             viewModel.importZipFromUri(uri, displayName)
+        }
+    }
+
+    val keystorePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            var displayName = "release-keystore.jks"
+            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && cursor.moveToFirst()) {
+                    displayName = cursor.getString(idx) ?: displayName
+                }
+            }
+            viewModel.setKeystoreFile(uri, displayName)
         }
     }
 
@@ -235,7 +263,7 @@ fun StudioScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Convert Website URLs, HTML, or ZIP bundles into signed Android APKs compiled via GitHub Releases.",
+                        text = "Convert Website URLs, HTML, or AI Studio ZIP bundles into signed Android APKs & AABs via GitHub Releases.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFCBD5E1)
                     )
@@ -243,7 +271,7 @@ fun StudioScreen(
             }
         }
 
-        // Source Mode Section
+        // 1. Source Mode Section
         item {
             ForgeSectionCard(
                 title = "1. App Source",
@@ -368,6 +396,20 @@ fun StudioScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                if (config.zipIsNodeProject) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = ForgeEmeraldContainer
+                                    ) {
+                                        Text(
+                                            text = "AI Studio / Vite Node Build Enabled",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ForgeEmerald,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Button(
                                     onClick = { zipPickerLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*")) },
@@ -411,11 +453,11 @@ fun StudioScreen(
             }
         }
 
-        // App Identity & Branding
+        // 2. App Identity, Icon & Splash Screen
         item {
             ForgeSectionCard(
-                title = "2. App Identity & Icon",
-                subtitle = "Configure launcher name, package ID, version & icon"
+                title = "2. Identity, Icon & Splash",
+                subtitle = "Configure launcher name, package ID, splash & offline fallback"
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -552,14 +594,69 @@ fun StudioScreen(
                         )
                     }
                 }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+
+                ExpandableHeaderRow(
+                    title = "Splash Screen & Offline Fallback",
+                    expanded = showSplashSettings,
+                    onClick = { showSplashSettings = !showSplashSettings },
+                    tag = "toggle_splash_section"
+                )
+
+                AnimatedVisibility(visible = showSplashSettings) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        EngineSwitchRow(
+                            title = "Startup Splash Screen",
+                            subtitle = "Show branded launch overlay on cold start",
+                            checked = config.enableSplashScreen,
+                            tag = "switch_splash",
+                            onCheckedChange = { c -> viewModel.updateConfig { it.copy(enableSplashScreen = c) } }
+                        )
+                        if (config.enableSplashScreen) {
+                            OutlinedTextField(
+                                value = config.splashTagline,
+                                onValueChange = { v -> viewModel.updateConfig { it.copy(splashTagline = v) } },
+                                label = { Text("Splash Tagline") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(800 to "0.8s", 1200 to "1.2s", 2000 to "2.0s").forEach { (ms, label) ->
+                                    FilterChip(
+                                        selected = config.splashDurationMs == ms,
+                                        onClick = { viewModel.updateConfig { it.copy(splashDurationMs = ms) } },
+                                        label = { Text(label) }
+                                    )
+                                }
+                            }
+                        }
+                        EngineSwitchRow(
+                            title = "Custom Offline Fallback",
+                            subtitle = "Show clean retry screen if internet is unavailable",
+                            checked = config.enableOfflinePage,
+                            tag = "switch_offline",
+                            onCheckedChange = { c -> viewModel.updateConfig { it.copy(enableOfflinePage = c) } }
+                        )
+                        if (config.enableOfflinePage) {
+                            OutlinedTextField(
+                                value = config.offlineMessage,
+                                onValueChange = { v -> viewModel.updateConfig { it.copy(offlineMessage = v) } },
+                                label = { Text("Offline Screen Message") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
             }
         }
 
-        // WebView Engine Controls
+        // 3. WebView Engine, Permissions & Advanced Injection
         item {
             ForgeSectionCard(
-                title = "3. WebView & App Controls",
-                subtitle = "Runtime capabilities packaged into your APK"
+                title = "3. WebView Engine & Permissions",
+                subtitle = "Runtime controls and permissions compiled into your APK"
             ) {
                 EngineSwitchRow(
                     title = "JavaScript Engine",
@@ -574,6 +671,13 @@ fun StudioScreen(
                     checked = config.domStorageEnabled,
                     tag = "switch_dom",
                     onCheckedChange = { c -> viewModel.updateConfig { it.copy(domStorageEnabled = c) } }
+                )
+                EngineSwitchRow(
+                    title = "Top Loading Progress Bar",
+                    subtitle = "Show slim page loading indicator",
+                    checked = config.showProgressBar,
+                    tag = "switch_progress_bar",
+                    onCheckedChange = { c -> viewModel.updateConfig { it.copy(showProgressBar = c) } }
                 )
                 EngineSwitchRow(
                     title = "Pull-to-Refresh",
@@ -613,40 +717,177 @@ fun StudioScreen(
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { showMonetization = !showMonetization }
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Rounded.Settings,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Optional AdMob Metadata",
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                    }
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        if (showMonetization) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                        contentDescription = "Toggle AdMob fields"
+                        Icons.Rounded.Security,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Generated APK Permissions", style = MaterialTheme.typography.titleSmall)
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FilterChip(
+                        selected = config.permLocation,
+                        onClick = { viewModel.updateConfig { it.copy(permLocation = !it.permLocation) } },
+                        label = { Text("Location") },
+                        modifier = Modifier.testTag("perm_location_chip")
+                    )
+                    FilterChip(
+                        selected = config.permCamera,
+                        onClick = { viewModel.updateConfig { it.copy(permCamera = !it.permCamera) } },
+                        label = { Text("Camera") },
+                        modifier = Modifier.testTag("perm_camera_chip")
+                    )
+                    FilterChip(
+                        selected = config.permMicrophone,
+                        onClick = { viewModel.updateConfig { it.copy(permMicrophone = !it.permMicrophone) } },
+                        label = { Text("Microphone") },
+                        modifier = Modifier.testTag("perm_mic_chip")
+                    )
+                    FilterChip(
+                        selected = config.permVibrate,
+                        onClick = { viewModel.updateConfig { it.copy(permVibrate = !it.permVibrate) } },
+                        label = { Text("Vibrate") },
+                        modifier = Modifier.testTag("perm_vibrate_chip")
                     )
                 }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+                ExpandableHeaderRow(
+                    title = "User-Agent & Custom JS Injection",
+                    expanded = showAdvancedWebView,
+                    onClick = { showAdvancedWebView = !showAdvancedWebView },
+                    tag = "toggle_advanced_webview"
+                )
+                AnimatedVisibility(visible = showAdvancedWebView) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = config.customUserAgent,
+                            onValueChange = { v -> viewModel.updateConfig { it.copy(customUserAgent = v) } },
+                            label = { Text("Custom User-Agent (Optional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = config.customJsInjection,
+                            onValueChange = { v -> viewModel.updateConfig { it.copy(customJsInjection = v) } },
+                            label = { Text("Inject JavaScript on Page Finish (Optional)") },
+                            minLines = 2,
+                            maxLines = 5,
+                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        }
+
+        // 4. Signing, AdMob & GitHub Release Build
+        item {
+            ForgeSectionCard(
+                title = "4. Signing, AdMob & Release Build",
+                subtitle = "Compiles via GitHub Actions and publishes to GitHub Releases"
+            ) {
+                ExpandableHeaderRow(
+                    title = "Keystore & App Signing (${config.signingMode.label})",
+                    icon = Icons.Rounded.Key,
+                    expanded = showSigningSettings,
+                    onClick = { showSigningSettings = !showSigningSettings },
+                    tag = "toggle_signing_section"
+                )
+
+                AnimatedVisibility(visible = showSigningSettings) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SigningMode.entries.forEach { mode ->
+                            val selected = config.signingMode == mode
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { viewModel.setSigningMode(mode) }
+                                    .testTag("signing_${mode.name.lowercase()}"),
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                )
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Text(mode.label, style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        mode.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
+                        if (config.signingMode == SigningMode.CUSTOM_KEYSTORE) {
+                            OutlinedButton(
+                                onClick = { keystorePickerLauncher.launch(arrayOf("*/*")) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("pick_keystore_button")
+                            ) {
+                                Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    if (config.keystoreFileName.isNotBlank()) {
+                                        "Keystore: ${config.keystoreFileName}"
+                                    } else {
+                                        "Select .jks / .keystore File"
+                                    }
+                                )
+                            }
+                        }
+
+                        if (config.signingMode != SigningMode.GITHUB_SECRETS) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = config.keystoreAlias,
+                                    onValueChange = { v -> viewModel.updateConfig { it.copy(keystoreAlias = v) } },
+                                    label = { Text("Key Alias") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedTextField(
+                                    value = config.keystoreStorePass,
+                                    onValueChange = { v -> viewModel.updateConfig { it.copy(keystoreStorePass = v, keystoreKeyPass = v) } },
+                                    label = { Text("Password") },
+                                    singleLine = true,
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+                ExpandableHeaderRow(
+                    title = "AdMob Monetization (Optional)",
+                    icon = Icons.Rounded.Settings,
+                    expanded = showMonetization,
+                    onClick = { showMonetization = !showMonetization },
+                    tag = "toggle_admob_section"
+                )
 
                 AnimatedVisibility(visible = showMonetization) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(
                             value = config.admobAppId,
                             onValueChange = { v -> viewModel.updateConfig { it.copy(admobAppId = v) } },
-                            label = { Text("AdMob App ID (Optional)") },
+                            label = { Text("AdMob App ID") },
                             placeholder = { Text("ca-app-pub-xxxxxxxxxxxxxxxx~yyyyyyyyyy") },
                             singleLine = true,
                             modifier = Modifier
@@ -656,23 +897,26 @@ fun StudioScreen(
                         OutlinedTextField(
                             value = config.admobBannerId,
                             onValueChange = { v -> viewModel.updateConfig { it.copy(admobBannerId = v) } },
-                            label = { Text("Banner Ad Unit ID (Optional)") },
+                            label = { Text("Banner Ad Unit ID") },
                             singleLine = true,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("admob_banner_id_input")
                         )
+                        OutlinedTextField(
+                            value = config.admobInterstitialId,
+                            onValueChange = { v -> viewModel.updateConfig { it.copy(admobInterstitialId = v) } },
+                            label = { Text("Interstitial Ad Unit ID") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admob_interstitial_id_input")
+                        )
                     }
                 }
-            }
-        }
 
-        // GitHub Release Build Target & Execute
-        item {
-            ForgeSectionCard(
-                title = "4. GitHub Release Build",
-                subtitle = "Compiles via GitHub Actions and publishes to GitHub Releases"
-            ) {
+                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+
                 BuildTarget.entries.forEach { target ->
                     val selected = config.buildTarget == target
                     Surface(
@@ -760,13 +1004,8 @@ fun StudioScreen(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 Button(
-                    onClick = {
-                        if (githubUser == null) {
-                            onNavigateToGitHub()
-                        } else {
-                            viewModel.startGitHubApkBuild()
-                        }
-                    },
+                    onClick = { viewModel.buildInstantApk() },
+                    enabled = !isBuildingInstantApk,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary
@@ -775,15 +1014,53 @@ fun StudioScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(54.dp)
+                        .testTag("build_instant_apk_button")
+                ) {
+                    if (isBuildingInstantApk) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text("Generating Signed APK...", style = MaterialTheme.typography.labelLarge)
+                    } else {
+                        Icon(Icons.Rounded.Android, contentDescription = null)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "Generate Instant APK (No GitHub)",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Button(
+                    onClick = {
+                        if (githubUser == null) {
+                            onNavigateToGitHub()
+                        } else {
+                            viewModel.startGitHubApkBuild()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.secondary,
+                        contentColor = MaterialTheme.colorScheme.onSecondary
+                    ),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
                         .testTag("build_apk_on_github_button")
                 ) {
                     Icon(Icons.Rounded.RocketLaunch, contentDescription = null)
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = if (githubUser == null) {
-                            "Connect GitHub to Build APK"
+                            "Connect GitHub for Cloud Release"
                         } else {
-                            "Build APK & Publish Release"
+                            "Build APK & Publish GitHub Release"
                         },
                         style = MaterialTheme.typography.labelLarge
                     )
@@ -833,6 +1110,49 @@ fun StudioScreen(
         WorkflowYamlDialog(
             yaml = viewModel.getPreviewWorkflowYaml(),
             onDismiss = { showYaml = false }
+        )
+    }
+}
+
+@Composable
+private fun ExpandableHeaderRow(
+    title: String,
+    expanded: Boolean,
+    onClick: () -> Unit,
+    tag: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { onClick() }
+            .padding(vertical = 8.dp)
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f)
+        ) {
+            if (icon != null) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall
+            )
+        }
+        Icon(
+            if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+            contentDescription = "Toggle $title"
         )
     }
 }

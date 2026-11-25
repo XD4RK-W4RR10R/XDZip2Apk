@@ -23,11 +23,11 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.NewReleases
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
@@ -351,7 +351,7 @@ private fun ReleaseCard(
                         Icon(Icons.Rounded.Share, contentDescription = "Share release")
                     }
                     IconButton(onClick = onOpenBrowser) {
-                        Icon(Icons.Rounded.OpenInNew, contentDescription = "Open release in browser")
+                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Open release in browser")
                     }
                 }
             }

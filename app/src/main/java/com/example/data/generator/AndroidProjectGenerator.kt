@@ -7,6 +7,7 @@ import android.net.Uri
 import android.util.Base64
 import com.example.data.model.AppBuildConfig
 import com.example.data.model.BuildTarget
+import com.example.data.model.SigningMode
 import com.example.data.model.SourceType
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
@@ -21,6 +22,12 @@ data class GeneratedFile(
 ) {
     fun toBase64(): String = Base64.encodeToString(bytes, Base64.NO_WRAP)
 }
+
+data class ZipInspectionResult(
+    val summaryNote: String,
+    val entryCount: Int,
+    val isNodeProject: Boolean
+)
 
 object AndroidProjectGenerator {
 
@@ -43,17 +50,29 @@ object AndroidProjectGenerator {
         }
     }
 
-    fun inspectZipSummary(context: Context, uri: Uri): Pair<String, Int> {
+    fun inspectZipSummary(context: Context, uri: Uri): ZipInspectionResult {
         var count = 0
-        var hasIndexHtml = false
+        var hasRootDistIndex = false
+        var hasPackageJson = false
+        var hasAnyIndexHtml = false
+
         context.contentResolver.openInputStream(uri)?.use { stream ->
             ZipInputStream(stream).use { zis ->
                 var entry: ZipEntry? = zis.nextEntry
                 while (entry != null) {
-                    if (!entry.isDirectory) {
+                    val name = entry.name.trimStart('/')
+                    if (!entry.isDirectory && !name.startsWith("__MACOSX") && !name.contains("node_modules/")) {
                         count++
-                        if (entry.name.endsWith("index.html", ignoreCase = true)) {
-                            hasIndexHtml = true
+                        if (name.endsWith("package.json", ignoreCase = true) && name.count { it == '/' } <= 1) {
+                            hasPackageJson = true
+                        }
+                        if (name.contains("dist/index.html", ignoreCase = true) ||
+                            name.contains("build/index.html", ignoreCase = true)
+                        ) {
+                            hasRootDistIndex = true
+                        }
+                        if (name.endsWith("index.html", ignoreCase = true)) {
+                            hasAnyIndexHtml = true
                         }
                     }
                     zis.closeEntry()
@@ -61,8 +80,15 @@ object AndroidProjectGenerator {
                 }
             }
         }
-        val note = if (hasIndexHtml) "index.html detected" else "web bundle"
-        return note to count
+
+        val isNode = hasPackageJson && !hasRootDistIndex
+        val note = when {
+            isNode -> "AI Studio / Node project (auto-builds with Vite/npm)"
+            hasRootDistIndex -> "Pre-built dist/ bundle"
+            hasAnyIndexHtml -> "Static HTML bundle"
+            else -> "Web asset archive"
+        }
+        return ZipInspectionResult(note, count, isNode)
     }
 
     fun generateProjectFiles(context: Context, config: AppBuildConfig): List<GeneratedFile> {
@@ -70,7 +96,7 @@ object AndroidProjectGenerator {
         val pkgPath = pkg.replace('.', '/')
         val files = mutableListOf<GeneratedFile>()
 
-        // 1. GitHub Actions workflow that builds APK & publishes to GitHub Releases
+        // 1. GitHub Actions workflow that compiles & publishes APK/AAB to GitHub Releases
         files += GeneratedFile(
             path = ".github/workflows/apkforge-release.yml",
             bytes = buildWorkflowYaml(config).toByteArray(Charsets.UTF_8)
@@ -130,13 +156,24 @@ object AndroidProjectGenerator {
             bytes = "# ProGuard rules for ${config.appName}\n".toByteArray(Charsets.UTF_8)
         )
 
-        // 4. AndroidManifest.xml
+        // 4. Custom Keystore if uploaded
+        if (config.signingMode == SigningMode.CUSTOM_KEYSTORE && config.keystoreUriString.isNotBlank()) {
+            loadRawUriBytes(context, config.keystoreUriString)?.let { ksBytes ->
+                files += GeneratedFile(
+                    path = "app/release-keystore.jks",
+                    bytes = ksBytes,
+                    isBinary = true
+                )
+            }
+        }
+
+        // 5. AndroidManifest.xml
         files += GeneratedFile(
             path = "app/src/main/AndroidManifest.xml",
             bytes = buildManifestXml(config).toByteArray(Charsets.UTF_8)
         )
 
-        // 5. Resources
+        // 6. Resources
         files += GeneratedFile(
             path = "app/src/main/res/values/strings.xml",
             bytes = """
@@ -153,7 +190,7 @@ object AndroidProjectGenerator {
                 <?xml version="1.0" encoding="utf-8"?>
                 <resources>
                     <color name="colorPrimary">${config.accentHex}</color>
-                    <color name="colorSplash">#0B111E</color>
+                    <color name="colorSplash">${config.splashBgHex}</color>
                 </resources>
             """.trimIndent().toByteArray(Charsets.UTF_8)
         )
@@ -170,7 +207,7 @@ object AndroidProjectGenerator {
             """.trimIndent().toByteArray(Charsets.UTF_8)
         )
 
-        // 6. Custom Icon (or fallback)
+        // 7. Custom Icon (or fallback)
         val iconPngBytes = loadScaledIconPng(context, config.iconUriString)
         if (iconPngBytes != null) {
             files += GeneratedFile(
@@ -185,13 +222,13 @@ object AndroidProjectGenerator {
             )
         }
 
-        // 7. MainActivity.kt (Real WebView wrapper engine)
+        // 8. MainActivity.kt (Full WebView Engine + Splash + ProgressBar + Offline + Permissions + AdMob)
         files += GeneratedFile(
             path = "app/src/main/java/$pkgPath/MainActivity.kt",
             bytes = buildMainActivityKotlin(pkg, config).toByteArray(Charsets.UTF_8)
         )
 
-        // 8. Assets for HTML_CODE or PROJECT_ZIP
+        // 9. Assets for HTML_CODE or PROJECT_ZIP
         when (config.sourceType) {
             SourceType.WEB_URL -> Unit
             SourceType.HTML_CODE -> {
@@ -202,7 +239,8 @@ object AndroidProjectGenerator {
                 )
             }
             SourceType.PROJECT_ZIP -> {
-                val extracted = extractZipAssets(context, config.zipFileUriString)
+                val targetPrefix = if (config.zipIsNodeProject) "web-src/" else "app/src/main/assets/"
+                val extracted = extractZipEntries(context, config.zipFileUriString, targetPrefix)
                 if (extracted.isEmpty()) {
                     files += GeneratedFile(
                         path = "app/src/main/assets/index.html",
@@ -215,18 +253,19 @@ object AndroidProjectGenerator {
             }
         }
 
-        // 9. README.md documenting the build
+        // 10. README.md
         files += GeneratedFile(
             path = "README.md",
             bytes = """
                 # ${config.appName}
 
-                Generated with **APK Forge** — builds signed Android APKs automatically via GitHub Actions and publishes them to **GitHub Releases**.
+                Generated with **APK Forge** — compiles Android APKs automatically via GitHub Actions and publishes them to **GitHub Releases**.
 
                 - **Package ID:** `$pkg`
                 - **Version:** `${config.versionName}` (${config.versionCode})
                 - **Source Mode:** `${config.sourceType.label}`
                 - **Build Target:** `${config.buildTarget.label}`
+                - **Signing Mode:** `${config.signingMode.label}`
                 - **Release Tag:** `${config.releaseTag}`
             """.trimIndent().toByteArray(Charsets.UTF_8)
         )
@@ -252,7 +291,83 @@ object AndroidProjectGenerator {
             BuildTarget.RELEASE_AAB_AND_APK -> "gradle assembleRelease bundleRelease --no-daemon"
         }
         val tagBase = config.releaseTag.trim().ifEmpty { "v${config.versionName}" }
-        val safeName = config.safeSlug
+
+        val nodeBuildStep = if (config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNodeProject) {
+            """
+                  - name: Set up Node.js for Web Bundle
+                    uses: actions/setup-node@v4
+                    with:
+                      node-version: '20'
+
+                  - name: Build Web Project to Android Assets
+                    run: |
+                      cd web-src
+                      npm install
+                      npx vite build --base=./ || npm run build -- --base=./ || npm run build
+                      mkdir -p ../app/src/main/assets
+                      if [ -d dist ]; then
+                        cp -r dist/* ../app/src/main/assets/
+                      elif [ -d build ]; then
+                        cp -r build/* ../app/src/main/assets/
+                      elif [ -d out ]; then
+                        cp -r out/* ../app/src/main/assets/
+                      fi
+            """.trimEnd()
+        } else ""
+
+        val signingStep = when (config.signingMode) {
+            SigningMode.GITHUB_SECRETS -> """
+                  - name: Decode Signing Keystore from GitHub Secrets
+                    run: |
+                      if [ -n "${'$'}{{ secrets.KEYSTORE_BASE64 }}" ]; then
+                        echo "${'$'}{{ secrets.KEYSTORE_BASE64 }}" | base64 -d > app/release-keystore.jks
+                      else
+                        keytool -genkeypair -v \
+                          -keystore app/release-keystore.jks \
+                          -alias "${config.keystoreAlias.ifBlank { "apkforge" }}" \
+                          -keyalg RSA -keysize 2048 -validity 10000 \
+                          -storepass "${config.keystoreStorePass.ifBlank { "android" }}" \
+                          -keypass "${config.keystoreKeyPass.ifBlank { "android" }}" \
+                          -dname "CN=APKForge, OU=Mobile, O=APKForge, L=Cloud, ST=Cloud, C=US"
+                      fi
+            """.trimEnd()
+            SigningMode.CUSTOM_KEYSTORE -> """
+                  - name: Verify Custom Release Keystore
+                    run: |
+                      if [ ! -f app/release-keystore.jks ]; then
+                        echo "Custom keystore not found, generating fallback keystore"
+                        keytool -genkeypair -v \
+                          -keystore app/release-keystore.jks \
+                          -alias "${config.keystoreAlias.ifBlank { "apkforge" }}" \
+                          -keyalg RSA -keysize 2048 -validity 10000 \
+                          -storepass "${config.keystoreStorePass.ifBlank { "android" }}" \
+                          -keypass "${config.keystoreKeyPass.ifBlank { "android" }}" \
+                          -dname "CN=APKForge, OU=Mobile, O=APKForge, L=Cloud, ST=Cloud, C=US"
+                      fi
+            """.trimEnd()
+            SigningMode.AUTO_KEYSTORE -> """
+                  - name: Prepare Release Keystore
+                    run: |
+                      if [ ! -f app/release-keystore.jks ]; then
+                        keytool -genkeypair -v \
+                          -keystore app/release-keystore.jks \
+                          -alias "${config.keystoreAlias.ifBlank { "apkforge" }}" \
+                          -keyalg RSA -keysize 2048 -validity 10000 \
+                          -storepass "${config.keystoreStorePass.ifBlank { "android" }}" \
+                          -keypass "${config.keystoreKeyPass.ifBlank { "android" }}" \
+                          -dname "CN=APKForge, OU=Mobile, O=APKForge, L=Cloud, ST=Cloud, C=US"
+                      fi
+            """.trimEnd()
+        }
+
+        val gradleEnvBlock = if (config.signingMode == SigningMode.GITHUB_SECRETS) {
+            """
+                    env:
+                      KEYSTORE_PASSWORD: ${'$'}{{ secrets.KEYSTORE_PASSWORD || 'android' }}
+                      KEY_ALIAS: ${'$'}{{ secrets.KEY_ALIAS || '${config.keystoreAlias.ifBlank { "apkforge" }}' }}
+                      KEY_PASSWORD: ${'$'}{{ secrets.KEY_PASSWORD || 'android' }}
+            """.trimEnd()
+        } else ""
 
         return """
             name: Build & Release APK
@@ -271,7 +386,7 @@ object AndroidProjectGenerator {
                 steps:
                   - name: Checkout Source
                     uses: actions/checkout@v4
-
+            ${if (nodeBuildStep.isNotEmpty()) "\n$nodeBuildStep\n" else ""}
                   - name: Set up JDK 17
                     uses: actions/setup-java@v4
                     with:
@@ -286,19 +401,10 @@ object AndroidProjectGenerator {
                     with:
                       gradle-version: '8.10.2'
 
-                  - name: Prepare Release Keystore
-                    run: |
-                      if [ ! -f app/release-keystore.jks ]; then
-                        keytool -genkeypair -v \
-                          -keystore app/release-keystore.jks \
-                          -alias apkforge \
-                          -keyalg RSA -keysize 2048 -validity 10000 \
-                          -storepass android -keypass android \
-                          -dname "CN=APKForge, OU=Mobile, O=APKForge, L=Cloud, ST=Cloud, C=US"
-                      fi
+            $signingStep
 
                   - name: Build Android Package
-                    run: $buildCommand
+            ${if (gradleEnvBlock.isNotEmpty()) "$gradleEnvBlock\n" else ""}        run: $buildCommand
 
                   - name: Collect Release Artifacts
                     run: |
@@ -311,17 +417,27 @@ object AndroidProjectGenerator {
                     uses: softprops/action-gh-release@v2
                     with:
                       tag_name: $tagBase-b${'$'}{{ github.run_number }}
-                      name: "${config.appName} ${config.versionName} (Build #${'$'}{{ github.run_number }})"
+                      name: "${escapeKotlinString(config.appName)} ${config.versionName} (Build #${'$'}{{ github.run_number }})"
                       body: |
                         Automated Android build generated by **APK Forge** via GitHub Actions.
                         - **Package:** `${sanitizePackageName(config.packageName)}`
                         - **Target:** `${config.buildTarget.label}`
+                        - **Signing:** `${config.signingMode.label}`
                       files: |
                         release-dist/*
         """.trimIndent()
     }
 
-    private fun buildAppGradle(pkg: String, config: AppBuildConfig): String = """
+    private fun buildAppGradle(pkg: String, config: AppBuildConfig): String {
+        val admobDep = if (config.admobAppId.isNotBlank()) {
+            "\n            implementation(\"com.google.android.gms:play-services-ads:23.6.0\")"
+        } else ""
+
+        val alias = escapeKotlinString(config.keystoreAlias.ifBlank { "apkforge" })
+        val storePass = escapeKotlinString(config.keystoreStorePass.ifBlank { "android" })
+        val keyPass = escapeKotlinString(config.keystoreKeyPass.ifBlank { "android" })
+
+        return """
         plugins {
             id("com.android.application")
             id("org.jetbrains.kotlin.android")
@@ -344,9 +460,9 @@ object AndroidProjectGenerator {
                     val ks = file("release-keystore.jks")
                     if (ks.exists()) {
                         storeFile = ks
-                        storePassword = System.getenv("KEYSTORE_PASSWORD") ?: "android"
-                        keyAlias = System.getenv("KEY_ALIAS") ?: "apkforge"
-                        keyPassword = System.getenv("KEY_PASSWORD") ?: "android"
+                        storePassword = System.getenv("KEYSTORE_PASSWORD") ?: "$storePass"
+                        keyAlias = System.getenv("KEY_ALIAS") ?: "$alias"
+                        keyPassword = System.getenv("KEY_PASSWORD") ?: "$keyPass"
                     }
                 }
             }
@@ -376,9 +492,10 @@ object AndroidProjectGenerator {
             implementation("androidx.core:core-ktx:1.15.0")
             implementation("androidx.appcompat:appcompat:1.7.0")
             implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
-            implementation("androidx.webkit:webkit:1.12.1")
+            implementation("androidx.webkit:webkit:1.12.1")$admobDep
         }
     """.trimIndent()
+    }
 
     private fun buildManifestXml(config: AppBuildConfig): String {
         val iconAttr = if (config.iconUriString.isNotBlank()) {
@@ -386,6 +503,26 @@ object AndroidProjectGenerator {
         } else {
             "@drawable/ic_launcher"
         }
+
+        val perms = buildList {
+            add("""<uses-permission android:name="android.permission.INTERNET" />""")
+            add("""<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />""")
+            if (config.permLocation) {
+                add("""<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />""")
+                add("""<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />""")
+            }
+            if (config.permCamera) {
+                add("""<uses-permission android:name="android.permission.CAMERA" />""")
+            }
+            if (config.permMicrophone) {
+                add("""<uses-permission android:name="android.permission.RECORD_AUDIO" />""")
+                add("""<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />""")
+            }
+            if (config.permVibrate) {
+                add("""<uses-permission android:name="android.permission.VIBRATE" />""")
+            }
+        }.joinToString("\n    ")
+
         val admobMeta = if (config.admobAppId.isNotBlank()) {
             """
             <meta-data
@@ -398,8 +535,7 @@ object AndroidProjectGenerator {
             <?xml version="1.0" encoding="utf-8"?>
             <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-                <uses-permission android:name="android.permission.INTERNET" />
-                <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+                $perms
 
                 <application
                     android:allowBackup="true"
@@ -425,45 +561,97 @@ object AndroidProjectGenerator {
     }
 
     private fun buildMainActivityKotlin(pkg: String, config: AppBuildConfig): String {
+        val useAssetLoader = config.sourceType != SourceType.WEB_URL
         val entryUrl = when (config.sourceType) {
             SourceType.WEB_URL -> config.websiteUrl.trim().let {
                 if (it.startsWith("http://") || it.startsWith("https://")) it else "https://$it"
             }
-            SourceType.HTML_CODE, SourceType.PROJECT_ZIP -> "file:///android_asset/index.html"
+            SourceType.HTML_CODE, SourceType.PROJECT_ZIP -> "https://appassets.androidplatform.net/assets/index.html"
         }
+
+        val hasAdMob = config.admobAppId.isNotBlank() && config.admobBannerId.isNotBlank()
+        val admobImports = if (config.admobAppId.isNotBlank()) {
+            """
+            import com.google.android.gms.ads.AdRequest
+            import com.google.android.gms.ads.AdSize
+            import com.google.android.gms.ads.AdView
+            import com.google.android.gms.ads.MobileAds
+            """.trimIndent()
+        } else ""
+
+        val admobSetup = if (hasAdMob) {
+            """
+                    MobileAds.initialize(this) {}
+                    val adView = AdView(this).apply {
+                        setAdSize(AdSize.BANNER)
+                        adUnitId = "${escapeKotlinString(config.admobBannerId.trim())}"
+                        loadAd(AdRequest.Builder().build())
+                    }
+                    rootLayout.addView(
+                        adView,
+                        LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        )
+                    )
+            """.trimIndent()
+        } else ""
 
         return """
             package $pkg
 
+            import android.Manifest
             import android.annotation.SuppressLint
             import android.app.DownloadManager
             import android.content.Intent
+            import android.content.pm.PackageManager
+            import android.graphics.Color
             import android.net.Uri
             import android.os.Bundle
             import android.os.Environment
+            import android.os.Handler
+            import android.os.Looper
+            import android.view.Gravity
             import android.view.View
+            import android.webkit.GeolocationPermissions
+            import android.webkit.PermissionRequest
             import android.webkit.URLUtil
             import android.webkit.ValueCallback
             import android.webkit.WebChromeClient
+            import android.webkit.WebResourceError
             import android.webkit.WebResourceRequest
+            import android.webkit.WebResourceResponse
             import android.webkit.WebSettings
             import android.webkit.WebView
             import android.webkit.WebViewClient
+            import android.widget.FrameLayout
+            import android.widget.LinearLayout
             import android.widget.ProgressBar
+            import android.widget.TextView
             import android.widget.Toast
             import androidx.activity.OnBackPressedCallback
             import androidx.activity.result.contract.ActivityResultContracts
             import androidx.appcompat.app.AppCompatActivity
+            import androidx.core.content.ContextCompat
             import androidx.core.view.WindowCompat
             import androidx.core.view.WindowInsetsCompat
             import androidx.core.view.WindowInsetsControllerCompat
             import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+            import androidx.webkit.WebViewAssetLoader
+            $admobImports
 
             class MainActivity : AppCompatActivity() {
 
                 private lateinit var webView: WebView
                 private lateinit var swipeRefresh: SwipeRefreshLayout
+                private var progressBar: ProgressBar? = null
+                private var splashView: LinearLayout? = null
                 private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
+                private val assetLoader by lazy {
+                    WebViewAssetLoader.Builder()
+                        .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+                        .build()
+                }
 
                 private val fileChooserLauncher = registerForActivityResult(
                     ActivityResultContracts.StartActivityForResult()
@@ -472,6 +660,10 @@ object AndroidProjectGenerator {
                     fileUploadCallback?.onReceiveValue(uris)
                     fileUploadCallback = null
                 }
+
+                private val runtimePermLauncher = registerForActivityResult(
+                    ActivityResultContracts.RequestMultiplePermissions()
+                ) { }
 
                 @SuppressLint("SetJavaScriptEnabled")
                 override fun onCreate(savedInstanceState: Bundle?) {
@@ -486,6 +678,24 @@ object AndroidProjectGenerator {
                         }
                     }
 
+                    requestConfiguredPermissions()
+
+                    val container = FrameLayout(this)
+                    val rootLayout = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                    }
+
+                    if (${config.showProgressBar}) {
+                        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                            max = 100
+                            visibility = View.GONE
+                        }
+                        rootLayout.addView(
+                            progressBar,
+                            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 8)
+                        )
+                    }
+
                     swipeRefresh = SwipeRefreshLayout(this).apply {
                         isEnabled = ${config.pullToRefresh}
                     }
@@ -497,11 +707,27 @@ object AndroidProjectGenerator {
                         settings.builtInZoomControls = ${config.zoomEnabled}
                         settings.displayZoomControls = false
                         settings.allowFileAccess = ${config.allowFileAccess}
+                        settings.geolocationEnabled = ${config.permLocation}
                         settings.loadWithOverviewMode = true
                         settings.useWideViewPort = true
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                        val customUa = "${escapeKotlinString(config.customUserAgent.trim())}"
+                        if (customUa.isNotEmpty()) {
+                            settings.userAgentString = customUa
+                        }
 
                         webViewClient = object : WebViewClient() {
+                            override fun shouldInterceptRequest(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): WebResourceResponse? {
+                                val url = request?.url ?: return null
+                                if ($useAssetLoader && url.host == "appassets.androidplatform.net") {
+                                    return assetLoader.shouldInterceptRequest(url)
+                                }
+                                return super.shouldInterceptRequest(view, request)
+                            }
+
                             override fun shouldOverrideUrlLoading(
                                 view: WebView?,
                                 request: WebResourceRequest?
@@ -526,10 +752,44 @@ object AndroidProjectGenerator {
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 swipeRefresh.isRefreshing = false
+                                progressBar?.visibility = View.GONE
+                                val customJs = "${escapeKotlinString(config.customJsInjection.trim())}"
+                                if (customJs.isNotEmpty()) {
+                                    view?.evaluateJavascript(customJs, null)
+                                }
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?
+                            ) {
+                                if (request?.isForMainFrame == true && ${config.enableOfflinePage}) {
+                                    val offlineHtml = "<html><body style='background:#0b111e;color:#f1f5f9;font-family:sans-serif;display:flex;height:100vh;align-items:center;justify-content:center;text-align:center;padding:24px;'><div><h2 style='color:${config.accentHex}'>Offline</h2><p>${escapeKotlinString(config.offlineMessage)}</p></div></body></html>"
+                                    view?.loadDataWithBaseURL(null, offlineHtml, "text/html", "UTF-8", null)
+                                }
                             }
                         }
 
                         webChromeClient = object : WebChromeClient() {
+                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                progressBar?.let { bar ->
+                                    bar.progress = newProgress
+                                    bar.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
+                                }
+                            }
+
+                            override fun onGeolocationPermissionsShowPrompt(
+                                origin: String?,
+                                callback: GeolocationPermissions.Callback?
+                            ) {
+                                callback?.invoke(origin, ${config.permLocation}, false)
+                            }
+
+                            override fun onPermissionRequest(request: PermissionRequest?) {
+                                request?.grant(request.resources)
+                            }
+
                             override fun onShowFileChooser(
                                 webView: WebView?,
                                 filePathCallback: ValueCallback<Array<Uri>>?,
@@ -571,9 +831,53 @@ object AndroidProjectGenerator {
                         }
                     }
 
-                    swipeRefresh.setOnRefreshListener { webView.reload() }
+                    swipeRefresh.setOnRefreshListener {
+                        if (webView.url == "about:blank" || webView.url == null) {
+                            webView.loadUrl("${escapeKotlinString(entryUrl)}")
+                        } else {
+                            webView.reload()
+                        }
+                    }
                     swipeRefresh.addView(webView)
-                    setContentView(swipeRefresh)
+                    rootLayout.addView(
+                        swipeRefresh,
+                        LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            0,
+                            1f
+                        )
+                    )
+                    $admobSetup
+                    container.addView(rootLayout)
+
+                    if (${config.enableSplashScreen}) {
+                        splashView = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            gravity = Gravity.CENTER
+                            setBackgroundColor(Color.parseColor("${config.splashBgHex}"))
+                            addView(TextView(this@MainActivity).apply {
+                                text = "${escapeKotlinString(config.appName)}"
+                                textSize = 26f
+                                setTextColor(Color.WHITE)
+                                gravity = Gravity.CENTER
+                            })
+                            addView(TextView(this@MainActivity).apply {
+                                text = "${escapeKotlinString(config.splashTagline)}"
+                                textSize = 14f
+                                setTextColor(Color.parseColor("${config.accentHex}"))
+                                gravity = Gravity.CENTER
+                                setPadding(0, 16, 0, 0)
+                            })
+                        }
+                        container.addView(splashView)
+                        Handler(Looper.getMainLooper()).postDelayed({
+                            splashView?.animate()?.alpha(0f)?.setDuration(250)?.withEndAction {
+                                splashView?.visibility = View.GONE
+                            }?.start()
+                        }, ${config.splashDurationMs.toLong()})
+                    }
+
+                    setContentView(container)
 
                     onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
                         override fun handleOnBackPressed() {
@@ -587,6 +891,19 @@ object AndroidProjectGenerator {
                     })
 
                     webView.loadUrl("${escapeKotlinString(entryUrl)}")
+                }
+
+                private fun requestConfiguredPermissions() {
+                    val toRequest = mutableListOf<String>()
+                    if (${config.permLocation}) toRequest += Manifest.permission.ACCESS_FINE_LOCATION
+                    if (${config.permCamera}) toRequest += Manifest.permission.CAMERA
+                    if (${config.permMicrophone}) toRequest += Manifest.permission.RECORD_AUDIO
+                    val missing = toRequest.filter {
+                        ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+                    }
+                    if (missing.isNotEmpty()) {
+                        runtimePermLauncher.launch(missing.toTypedArray())
+                    }
                 }
             }
         """.trimIndent()
@@ -627,7 +944,18 @@ object AndroidProjectGenerator {
         }.getOrNull()
     }
 
-    private fun extractZipAssets(context: Context, uriString: String): List<GeneratedFile> {
+    private fun loadRawUriBytes(context: Context, uriString: String): ByteArray? {
+        if (uriString.isBlank()) return null
+        return runCatching {
+            context.contentResolver.openInputStream(Uri.parse(uriString))?.use { it.readBytes() }
+        }.getOrNull()
+    }
+
+    private fun extractZipEntries(
+        context: Context,
+        uriString: String,
+        targetPrefix: String
+    ): List<GeneratedFile> {
         if (uriString.isBlank()) return emptyList()
         val result = mutableListOf<GeneratedFile>()
         runCatching {
@@ -636,13 +964,14 @@ object AndroidProjectGenerator {
             context.contentResolver.openInputStream(uri)?.use { stream ->
                 ZipInputStream(stream).use { zis ->
                     var entry: ZipEntry? = zis.nextEntry
-                    while (entry != null && rawEntries.size < 45) {
+                    while (entry != null && rawEntries.size < 140) {
                         val name = entry.name.trimStart('/')
                         if (!entry.isDirectory && !name.contains("..") &&
-                            !name.startsWith("__MACOSX") && !name.contains("/node_modules/")
+                            !name.startsWith("__MACOSX") && !name.contains("node_modules/") &&
+                            !name.startsWith(".git/")
                         ) {
                             val bytes = zis.readBytes()
-                            if (bytes.size <= 512 * 1024) {
+                            if (bytes.size <= 2 * 1024 * 1024) {
                                 rawEntries += name to bytes
                             }
                         }
@@ -652,13 +981,13 @@ object AndroidProjectGenerator {
                 }
             }
 
-            // Detect common root prefix (e.g. "dist/" or "project/") if index.html is nested
-            val indexPath = rawEntries.firstOrNull {
-                it.first.equals("index.html", ignoreCase = true) ||
-                    it.first.endsWith("/index.html", ignoreCase = true)
+            // Strip common top-level wrapper folder if all entries share one or dist/ exists
+            val anchor = rawEntries.firstOrNull {
+                it.first.endsWith("package.json", ignoreCase = true) ||
+                    it.first.endsWith("index.html", ignoreCase = true)
             }?.first
-            val stripPrefix = if (indexPath != null && indexPath.contains('/')) {
-                indexPath.substringBeforeLast('/') + "/"
+            val stripPrefix = if (anchor != null && anchor.contains('/')) {
+                anchor.substringBeforeLast('/') + "/"
             } else {
                 ""
             }
@@ -671,13 +1000,17 @@ object AndroidProjectGenerator {
                 }
                 if (relative.isNotBlank()) {
                     result += GeneratedFile(
-                        path = "app/src/main/assets/$relative",
+                        path = "$targetPrefix$relative",
                         bytes = bytes,
                         isBinary = !relative.endsWith(".html") &&
                             !relative.endsWith(".css") &&
                             !relative.endsWith(".js") &&
+                            !relative.endsWith(".jsx") &&
+                            !relative.endsWith(".ts") &&
+                            !relative.endsWith(".tsx") &&
                             !relative.endsWith(".json") &&
                             !relative.endsWith(".txt") &&
+                            !relative.endsWith(".md") &&
                             !relative.endsWith(".svg")
                     )
                 }
@@ -696,5 +1029,6 @@ object AndroidProjectGenerator {
     private fun escapeKotlinString(input: String): String = input
         .replace("\\", "\\\\")
         .replace("\"", "\\\"")
+        .replace("\n", "\\n")
         .replace("$", "\\$")
 }

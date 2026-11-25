@@ -4,18 +4,26 @@ import android.app.DownloadManager
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
+import android.util.Base64
 import com.example.data.generator.AndroidProjectGenerator
+import com.example.data.generator.LocalApkBuildResult
+import com.example.data.generator.OnDeviceApkBuilder
 import com.example.data.local.ProjectDao
 import com.example.data.local.ProjectEntity
 import com.example.data.local.SettingsDataStore
 import com.example.data.model.AppBuildConfig
 import com.example.data.model.BuildPushProgress
+import com.example.data.model.CreateBlobRequest
+import com.example.data.model.CreateCommitRequest
 import com.example.data.model.CreateRepoRequest
+import com.example.data.model.CreateTreeRequest
 import com.example.data.model.GitHubRelease
 import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubUser
+import com.example.data.model.GitTreeEntry
 import com.example.data.model.PutFileRequest
 import com.example.data.model.ReleaseAsset
+import com.example.data.model.UpdateRefRequest
 import com.example.data.model.WorkflowJob
 import com.example.data.model.WorkflowRun
 import com.example.data.remote.GitHubClientProvider
@@ -52,6 +60,13 @@ class ApkForgeRepository(
     suspend fun clearGithubToken() = settingsStore.clearGithubToken()
     suspend fun saveActiveRepo(fullName: String) = settingsStore.saveActiveRepo(fullName)
     suspend fun savePublicReleaseRepo(fullName: String) = settingsStore.savePublicReleaseRepo(fullName)
+
+    suspend fun buildInstantApkOnDevice(config: AppBuildConfig): Result<LocalApkBuildResult> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                OnDeviceApkBuilder.buildInstantApk(context, config)
+            }
+        }
 
     suspend fun validateAndFetchUser(token: String): Result<GitHubUser> = withContext(Dispatchers.IO) {
         runCatching {
@@ -188,7 +203,6 @@ class ApkForgeRepository(
                             autoInit = true
                         )
                     )
-                    // Allow GitHub to initialize default branch
                     delay(1500)
                     created
                 }
@@ -198,21 +212,33 @@ class ApkForgeRepository(
             val (owner, repo) = splitRepo(targetRepo.fullName)
             val branch = targetRepo.defaultBranch
 
+            // Ensure branch ref exists (handles brand-new empty repositories)
+            var branchRefResp = api.getBranchRef(owner, repo, branch)
+            if (!branchRefResp.isSuccessful) {
+                logs += "Initializing branch '$branch'..."
+                api.putFileContent(
+                    owner = owner,
+                    repo = repo,
+                    path = "README.md",
+                    request = PutFileRequest(
+                        message = "Initialize repository",
+                        content = Base64.encodeToString("# ${config.appName}\n".toByteArray(), Base64.NO_WRAP)
+                    )
+                )
+                delay(1000)
+                branchRefResp = api.getBranchRef(owner, repo, branch)
+            }
+
+            val headCommitSha = branchRefResp.body()?.refObject?.sha
+                ?: error("Could not resolve branch '$branch' HEAD SHA")
+            val headCommit = api.getGitCommit(owner, repo, headCommitSha)
+
             val generatedFiles = AndroidProjectGenerator.generateProjectFiles(context, config)
             val total = generatedFiles.size
-            logs += "Generated ${generatedFiles.size} Android & GitHub Actions files."
+            logs += "Generated $total Android & GitHub Actions files."
+            logs += "Creating Git blobs for single atomic commit..."
 
-            emit(
-                BuildPushProgress(
-                    isRunning = true,
-                    currentStep = 0,
-                    totalSteps = total,
-                    statusMessage = "Pushing Android project to ${targetRepo.fullName}...",
-                    logs = logs.toList(),
-                    repoHtmlUrl = targetRepo.htmlUrl
-                )
-            )
-
+            val treeEntries = mutableListOf<GitTreeEntry>()
             generatedFiles.forEachIndexed { index, file ->
                 emit(
                     BuildPushProgress(
@@ -220,33 +246,55 @@ class ApkForgeRepository(
                         currentStep = index + 1,
                         totalSteps = total,
                         currentFile = file.path,
-                        statusMessage = "Uploading ${file.path} (${index + 1}/$total)",
+                        statusMessage = "Staging ${file.path} (${index + 1}/$total)",
                         logs = logs.toList(),
                         repoHtmlUrl = targetRepo.htmlUrl
                     )
                 )
 
-                val existingSha = runCatching {
-                    val resp = api.getFileContent(owner, repo, file.path, branch)
-                    if (resp.isSuccessful) resp.body()?.sha else null
-                }.getOrNull()
-
-                api.putFileContent(
+                val blob = api.createBlob(
                     owner = owner,
                     repo = repo,
-                    path = file.path,
-                    request = PutFileRequest(
-                        message = "APK Forge: update ${file.path} (${config.releaseTag})",
-                        content = file.toBase64(),
-                        sha = existingSha,
-                        branch = branch
-                    )
+                    request = CreateBlobRequest(content = file.toBase64(), encoding = "base64")
                 )
+                treeEntries += GitTreeEntry(path = file.path, sha = blob.sha)
                 logs += "✓ ${file.path}"
             }
 
-            logs += "Push complete! GitHub Actions workflow triggered on branch '$branch'."
-            logs += "Compiled APK will be published to Releases under tag '${config.releaseTag}-b*'."
+            emit(
+                BuildPushProgress(
+                    isRunning = true,
+                    currentStep = total,
+                    totalSteps = total,
+                    statusMessage = "Creating atomic commit & triggering GitHub Actions...",
+                    logs = logs.toList(),
+                    repoHtmlUrl = targetRepo.htmlUrl
+                )
+            )
+
+            val tree = api.createTree(
+                owner = owner,
+                repo = repo,
+                request = CreateTreeRequest(baseTree = headCommit.tree.sha, tree = treeEntries)
+            )
+            val commit = api.createCommit(
+                owner = owner,
+                repo = repo,
+                request = CreateCommitRequest(
+                    message = "APK Forge: build ${config.appName} (${config.releaseTag})",
+                    tree = tree.sha,
+                    parents = listOf(headCommitSha)
+                )
+            )
+            api.updateBranchRef(
+                owner = owner,
+                repo = repo,
+                branch = branch,
+                request = UpdateRefRequest(sha = commit.sha, force = false)
+            )
+
+            logs += "Atomic commit ${commit.sha.take(7)} pushed to '$branch'!"
+            logs += "1 GitHub Actions build triggered -> Release '${config.releaseTag}-b*'."
 
             emit(
                 BuildPushProgress(

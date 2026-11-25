@@ -68,6 +68,81 @@ data class ContentFileInfo(
     val sha: String
 )
 
+// --- Git Data API for Single Atomic Commit ---
+
+@JsonClass(generateAdapter = true)
+data class GitRefResponse(
+    val ref: String,
+    @Json(name = "object") val refObject: GitRefObject
+)
+
+@JsonClass(generateAdapter = true)
+data class GitRefObject(
+    val sha: String,
+    val type: String
+)
+
+@JsonClass(generateAdapter = true)
+data class GitCommitResponse(
+    val sha: String,
+    val tree: GitTreeRef
+)
+
+@JsonClass(generateAdapter = true)
+data class GitTreeRef(
+    val sha: String
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateBlobRequest(
+    val content: String,
+    val encoding: String = "base64"
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateBlobResponse(
+    val sha: String
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateTreeRequest(
+    @Json(name = "base_tree") val baseTree: String? = null,
+    val tree: List<GitTreeEntry>
+)
+
+@JsonClass(generateAdapter = true)
+data class GitTreeEntry(
+    val path: String,
+    val mode: String = "100644",
+    val type: String = "blob",
+    val sha: String
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateTreeResponse(
+    val sha: String
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateCommitRequest(
+    val message: String,
+    val tree: String,
+    val parents: List<String>
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateCommitResponse(
+    val sha: String
+)
+
+@JsonClass(generateAdapter = true)
+data class UpdateRefRequest(
+    val sha: String,
+    val force: Boolean = true
+)
+
+// --- Actions & Releases ---
+
 @JsonClass(generateAdapter = true)
 data class WorkflowRunsResponse(
     @Json(name = "total_count") val totalCount: Int = 0,

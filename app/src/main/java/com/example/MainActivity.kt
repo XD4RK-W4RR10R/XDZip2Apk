@@ -2,8 +2,10 @@ package com.example
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -58,6 +60,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.ui.components.BuildPushProgressDialog
+import com.example.ui.components.InstantApkResultDialog
 import com.example.ui.screens.BuildsScreen
 import com.example.ui.screens.GitHubScreen
 import com.example.ui.screens.ReleasesScreen
@@ -125,7 +128,17 @@ fun ApkForgeApp(
     val isConnectingGitHub by viewModel.isConnectingGitHub.collectAsStateWithLifecycle()
     val githubError by viewModel.githubError.collectAsStateWithLifecycle()
     val pushProgress by viewModel.pushProgress.collectAsStateWithLifecycle()
+    val isBuildingInstantApk by viewModel.isBuildingInstantApk.collectAsStateWithLifecycle()
+    val instantApkResult by viewModel.instantApkResult.collectAsStateWithLifecycle()
     val workflowRuns by viewModel.workflowRuns.collectAsStateWithLifecycle()
+
+    val saveApkLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.saveInstantApkToUri(uri)
+        }
+    }
     val isLoadingRuns by viewModel.isLoadingRuns.collectAsStateWithLifecycle()
     val runsError by viewModel.runsError.collectAsStateWithLifecycle()
     val selectedRunJobs by viewModel.selectedRunJobs.collectAsStateWithLifecycle()
@@ -254,6 +267,7 @@ fun ApkForgeApp(
                                 config = config,
                                 githubUser = githubUser,
                                 activeRepo = activeRepo,
+                                isBuildingInstantApk = isBuildingInstantApk,
                                 viewModel = viewModel,
                                 onNavigateToGitHub = { navigateTo(ForgeRoutes.GITHUB) }
                             )
@@ -307,5 +321,14 @@ fun ApkForgeApp(
         progress = pushProgress,
         onDismiss = { viewModel.dismissPushProgress() },
         onViewBuildsTab = { navigateTo(ForgeRoutes.BUILDS) }
+    )
+
+    InstantApkResultDialog(
+        result = instantApkResult,
+        onSaveAs = {
+            val fileName = instantApkResult?.fileName ?: "app-release.apk"
+            saveApkLauncher.launch(fileName)
+        },
+        onDismiss = { viewModel.dismissInstantApkResult() }
     )
 }

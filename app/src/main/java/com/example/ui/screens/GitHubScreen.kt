@@ -22,12 +22,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Logout
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Visibility
@@ -127,7 +127,7 @@ fun GitHubScreen(
                             onClick = { viewModel.disconnectGitHub() },
                             modifier = Modifier.testTag("disconnect_github_button")
                         ) {
-                            Icon(Icons.Rounded.Logout, contentDescription = "Disconnect GitHub")
+                            Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = "Disconnect GitHub")
                         }
                     }
                 } else {
@@ -198,7 +198,7 @@ fun GitHubScreen(
                                 .height(48.dp)
                                 .testTag("create_github_token_link")
                         ) {
-                            Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Get Token")
                         }

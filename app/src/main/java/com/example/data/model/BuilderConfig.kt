@@ -3,7 +3,7 @@ package com.example.data.model
 enum class SourceType(val label: String, val subtitle: String) {
     WEB_URL("Website URL", "Convert any live web URL into a native WebView APK"),
     HTML_CODE("HTML / Single File", "Bundle inline HTML/CSS/JS or pick an HTML file"),
-    PROJECT_ZIP("Project ZIP", "Upload an AI Studio / Web ZIP bundle to compile")
+    PROJECT_ZIP("Project ZIP", "Upload an AI Studio / Vite / Web ZIP bundle to compile")
 }
 
 enum class BuildTarget(val label: String, val gradleTask: String, val description: String) {
@@ -18,6 +18,12 @@ enum class ScreenOrientationMode(val label: String, val manifestValue: String) {
     LANDSCAPE("Landscape", "landscape")
 }
 
+enum class SigningMode(val label: String, val description: String) {
+    AUTO_KEYSTORE("Auto Keystore", "Generates a release keystore automatically in GitHub Actions"),
+    GITHUB_SECRETS("GitHub Secrets", "Uses KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD secrets"),
+    CUSTOM_KEYSTORE("Upload .jks File", "Select a local .jks / .keystore file to sign your release build")
+}
+
 data class AppBuildConfig(
     val id: Long = 0L,
     val appName: String = "My Web App",
@@ -30,6 +36,7 @@ data class AppBuildConfig(
     val zipFileName: String = "",
     val zipFileUriString: String = "",
     val zipEntryCount: Int = 0,
+    val zipIsNodeProject: Boolean = false,
     val accentHex: String = "#00D084",
     val orientation: ScreenOrientationMode = ScreenOrientationMode.AUTO,
     val jsEnabled: Boolean = true,
@@ -39,8 +46,32 @@ data class AppBuildConfig(
     val allowFileAccess: Boolean = true,
     val openExternalInBrowser: Boolean = true,
     val fullscreenMode: Boolean = false,
+    val showProgressBar: Boolean = true,
+    val customUserAgent: String = "",
+    val customJsInjection: String = "",
+    // Splash & Offline
+    val enableSplashScreen: Boolean = true,
+    val splashBgHex: String = "#0B111E",
+    val splashTagline: String = "Powered by APK Forge",
+    val splashDurationMs: Int = 1200,
+    val enableOfflinePage: Boolean = true,
+    val offlineMessage: String = "No internet connection. Pull down to retry.",
+    // Generated APK Permissions
+    val permLocation: Boolean = false,
+    val permCamera: Boolean = false,
+    val permMicrophone: Boolean = false,
+    val permVibrate: Boolean = false,
+    // Monetization
     val admobAppId: String = "",
     val admobBannerId: String = "",
+    val admobInterstitialId: String = "",
+    // Signing & Release
+    val signingMode: SigningMode = SigningMode.AUTO_KEYSTORE,
+    val keystoreUriString: String = "",
+    val keystoreFileName: String = "",
+    val keystoreAlias: String = "apkforge",
+    val keystoreStorePass: String = "android",
+    val keystoreKeyPass: String = "android",
     val buildTarget: BuildTarget = BuildTarget.RELEASE_APK,
     val releaseTag: String = "v1.0.0",
     val targetRepoFullName: String = "",

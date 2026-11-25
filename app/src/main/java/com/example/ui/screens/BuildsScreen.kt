@@ -23,11 +23,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Error
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Schedule
@@ -321,7 +321,7 @@ private fun WorkflowRunCard(
                 }
 
                 IconButton(onClick = onOpenBrowser) {
-                    Icon(Icons.Rounded.OpenInNew, contentDescription = "Open run on GitHub")
+                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Open run on GitHub")
                 }
             }
         }

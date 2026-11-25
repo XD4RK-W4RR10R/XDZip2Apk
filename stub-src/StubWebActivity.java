@@ -1,0 +1,476 @@
+package com.apkforge.stub;
+
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.app.DownloadManager;
+import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.content.res.AssetManager;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.webkit.DownloadListener;
+import android.webkit.GeolocationPermissions;
+import android.webkit.PermissionRequest;
+import android.webkit.URLUtil;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+
+public class StubWebActivity extends Activity {
+
+    private WebView webView;
+    private ProgressBar progressBar;
+    private LinearLayout splashView;
+    private ValueCallback<Uri[]> fileUploadCallback;
+    private LocalAssetServer localServer;
+
+    private String sourceType = "WEB_URL";
+    private String entryUrl = "https://example.com";
+    private String appName = "APK Forge App";
+    private String accentHex = "#00D084";
+    private String splashBgHex = "#0B111E";
+    private String splashTagline = "Powered by APK Forge";
+    private int splashDurationMs = 1200;
+    private boolean enableSplash = true;
+    private boolean enableOffline = true;
+    private String offlineMessage = "You appear to be offline.";
+    private boolean jsEnabled = true;
+    private boolean domStorageEnabled = true;
+    private boolean zoomEnabled = false;
+    private boolean allowFileAccess = true;
+    private boolean openExternalInBrowser = true;
+    private boolean fullscreenMode = false;
+    private boolean showProgressBar = true;
+    private boolean permLocation = false;
+    private String customUserAgent = "";
+    private String customJs = "";
+
+    private static final int FILE_CHOOSER_REQUEST = 1001;
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        loadConfig();
+
+        if (fullscreenMode) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                getWindow().setDecorFitsSystemWindows(false);
+                WindowInsetsController controller = getWindow().getInsetsController();
+                if (controller != null) {
+                    controller.hide(WindowInsets.Type.systemBars());
+                    controller.setSystemBarsBehavior(
+                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    );
+                }
+            } else {
+                getWindow().getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_FULLSCREEN |
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                );
+            }
+        }
+
+        if ("PROJECT_ZIP".equals(sourceType)) {
+            startLocalServer();
+        } else if ("HTML_CODE".equals(sourceType)) {
+            entryUrl = "file:///android_asset/www/index.html";
+        }
+
+        FrameLayout container = new FrameLayout(this);
+        LinearLayout rootLayout = new LinearLayout(this);
+        rootLayout.setOrientation(LinearLayout.VERTICAL);
+
+        if (showProgressBar) {
+            progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            progressBar.setMax(100);
+            progressBar.setVisibility(View.GONE);
+            rootLayout.addView(
+                progressBar,
+                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 8)
+            );
+        }
+
+        webView = new WebView(this);
+        WebSettings ws = webView.getSettings();
+        ws.setJavaScriptEnabled(jsEnabled);
+        ws.setDomStorageEnabled(domStorageEnabled);
+        ws.setSupportZoom(zoomEnabled);
+        ws.setBuiltInZoomControls(zoomEnabled);
+        ws.setDisplayZoomControls(false);
+        ws.setAllowFileAccess(allowFileAccess);
+        ws.setGeolocationEnabled(permLocation);
+        ws.setLoadWithOverviewMode(true);
+        ws.setUseWideViewPort(true);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        if (customUserAgent != null && !customUserAgent.isEmpty()) {
+            ws.setUserAgentString(customUserAgent);
+        }
+
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri target = request.getUrl();
+                if (target == null) return false;
+                String scheme = target.getScheme() == null ? "" : target.getScheme();
+                if ("http".equals(scheme) || "https".equals(scheme) || "file".equals(scheme)) {
+                    if (openExternalInBrowser && "WEB_URL".equals(sourceType)) {
+                        String homeHost = Uri.parse(entryUrl).getHost();
+                        if (homeHost != null && target.getHost() != null && !target.getHost().equals(homeHost)) {
+                            startActivity(new Intent(Intent.ACTION_VIEW, target));
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, target));
+                } catch (Exception ignored) {}
+                return true;
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                if (progressBar != null) progressBar.setVisibility(View.GONE);
+                if (customJs != null && !customJs.isEmpty()) {
+                    view.evaluateJavascript(customJs, null);
+                }
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request.isForMainFrame() && enableOffline) {
+                    String html = "<html><body style='background:#0b111e;color:#f1f5f9;font-family:sans-serif;display:flex;height:100vh;align-items:center;justify-content:center;text-align:center;padding:24px;'><div><h2 style='color:" + accentHex + "'>Offline</h2><p>" + escapeHtml(offlineMessage) + "</p><button onclick='location.reload()' style='background:" + accentHex + ";color:#002114;border:none;padding:12px 24px;border-radius:10px;font-weight:bold;margin-top:12px;'>Retry</button></div></body></html>";
+                    view.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
+                }
+            }
+        });
+
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onProgressChanged(WebView view, int newProgress) {
+                if (progressBar != null) {
+                    progressBar.setProgress(newProgress);
+                    progressBar.setVisibility(newProgress > 0 && newProgress < 100 ? View.VISIBLE : View.GONE);
+                }
+            }
+
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+                callback.invoke(origin, permLocation, false);
+            }
+
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                request.grant(request.getResources());
+            }
+
+            @Override
+            public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> filePathCallback, FileChooserParams fileChooserParams) {
+                if (fileUploadCallback != null) fileUploadCallback.onReceiveValue(null);
+                fileUploadCallback = filePathCallback;
+                try {
+                    Intent intent = fileChooserParams.createIntent();
+                    startActivityForResult(intent, FILE_CHOOSER_REQUEST);
+                    return true;
+                } catch (Exception e) {
+                    fileUploadCallback = null;
+                    return false;
+                }
+            }
+        });
+
+        webView.setDownloadListener(new DownloadListener() {
+            @Override
+            public void onDownloadStart(String url, String userAgent, String contentDisposition, String mimeType, long contentLength) {
+                try {
+                    DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
+                    req.setMimeType(mimeType);
+                    req.addRequestHeader("User-Agent", userAgent);
+                    String fileName = URLUtil.guessFileName(url, contentDisposition, mimeType);
+                    req.setTitle(fileName);
+                    req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                    req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
+                    DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+                    if (dm != null) dm.enqueue(req);
+                    Toast.makeText(StubWebActivity.this, "Downloading " + fileName, Toast.LENGTH_SHORT).show();
+                } catch (Exception e) {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                    } catch (Exception ignored) {}
+                }
+            }
+        });
+
+        rootLayout.addView(
+            webView,
+            new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        );
+        container.addView(rootLayout);
+
+        if (enableSplash) {
+            splashView = new LinearLayout(this);
+            splashView.setOrientation(LinearLayout.VERTICAL);
+            splashView.setGravity(Gravity.CENTER);
+            try {
+                splashView.setBackgroundColor(Color.parseColor(splashBgHex));
+            } catch (Exception e) {
+                splashView.setBackgroundColor(Color.parseColor("#0B111E"));
+            }
+
+            TextView titleTv = new TextView(this);
+            titleTv.setText(appName);
+            titleTv.setTextSize(26f);
+            titleTv.setTextColor(Color.WHITE);
+            titleTv.setGravity(Gravity.CENTER);
+            splashView.addView(titleTv);
+
+            TextView tagTv = new TextView(this);
+            tagTv.setText(splashTagline);
+            tagTv.setTextSize(14f);
+            try {
+                tagTv.setTextColor(Color.parseColor(accentHex));
+            } catch (Exception e) {
+                tagTv.setTextColor(Color.parseColor("#00D084"));
+            }
+            tagTv.setGravity(Gravity.CENTER);
+            tagTv.setPadding(0, 16, 0, 0);
+            splashView.addView(tagTv);
+
+            container.addView(splashView);
+            new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (splashView != null) {
+                        splashView.animate().alpha(0f).setDuration(250).withEndAction(new Runnable() {
+                            @Override
+                            public void run() {
+                                splashView.setVisibility(View.GONE);
+                            }
+                        }).start();
+                    }
+                }
+            }, splashDurationMs);
+        }
+
+        setContentView(container);
+        webView.loadUrl(entryUrl);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == FILE_CHOOSER_REQUEST && fileUploadCallback != null) {
+            Uri[] results = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
+            fileUploadCallback.onReceiveValue(results);
+            fileUploadCallback = null;
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (webView != null && webView.canGoBack()) {
+            webView.goBack();
+        } else {
+            super.onBackPressed();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (localServer != null) {
+            localServer.stopServer();
+        }
+        super.onDestroy();
+    }
+
+    private void loadConfig() {
+        try {
+            InputStream is = getAssets().open("apkforge_config.json");
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = is.read(buf)) != -1) baos.write(buf, 0, n);
+            is.close();
+            JSONObject obj = new JSONObject(baos.toString("UTF-8"));
+            appName = obj.optString("appName", appName);
+            sourceType = obj.optString("sourceType", sourceType);
+            entryUrl = obj.optString("websiteUrl", entryUrl);
+            if (!entryUrl.startsWith("http://") && !entryUrl.startsWith("https://")) {
+                entryUrl = "https://" + entryUrl;
+            }
+            accentHex = obj.optString("accentHex", accentHex);
+            splashBgHex = obj.optString("splashBgHex", splashBgHex);
+            splashTagline = obj.optString("splashTagline", splashTagline);
+            splashDurationMs = obj.optInt("splashDurationMs", splashDurationMs);
+            enableSplash = obj.optBoolean("enableSplashScreen", enableSplash);
+            enableOffline = obj.optBoolean("enableOfflinePage", enableOffline);
+            offlineMessage = obj.optString("offlineMessage", offlineMessage);
+            jsEnabled = obj.optBoolean("jsEnabled", jsEnabled);
+            domStorageEnabled = obj.optBoolean("domStorageEnabled", domStorageEnabled);
+            zoomEnabled = obj.optBoolean("zoomEnabled", zoomEnabled);
+            allowFileAccess = obj.optBoolean("allowFileAccess", allowFileAccess);
+            openExternalInBrowser = obj.optBoolean("openExternalInBrowser", openExternalInBrowser);
+            fullscreenMode = obj.optBoolean("fullscreenMode", fullscreenMode);
+            showProgressBar = obj.optBoolean("showProgressBar", showProgressBar);
+            permLocation = obj.optBoolean("permLocation", permLocation);
+            customUserAgent = obj.optString("customUserAgent", "");
+            customJs = obj.optString("customJsInjection", "");
+
+            String orientation = obj.optString("orientation", "AUTO");
+            if ("PORTRAIT".equals(orientation)) {
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            } else if ("LANDSCAPE".equals(orientation)) {
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void startLocalServer() {
+        try {
+            localServer = new LocalAssetServer(getAssets());
+            int port = localServer.startServer();
+            entryUrl = "http://127.0.0.1:" + port + "/index.html";
+        } catch (Exception e) {
+            entryUrl = "file:///android_asset/www/index.html";
+        }
+    }
+
+    private static String escapeHtml(String s) {
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
+    private static class LocalAssetServer extends Thread {
+        private final AssetManager assets;
+        private ServerSocket serverSocket;
+        private volatile boolean running = true;
+
+        LocalAssetServer(AssetManager assets) {
+            this.assets = assets;
+        }
+
+        int startServer() throws IOException {
+            serverSocket = new ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"));
+            int port = serverSocket.getLocalPort();
+            start();
+            return port;
+        }
+
+        void stopServer() {
+            running = false;
+            try {
+                if (serverSocket != null) serverSocket.close();
+            } catch (Exception ignored) {}
+        }
+
+        @Override
+        public void run() {
+            while (running && serverSocket != null && !serverSocket.isClosed()) {
+                try {
+                    Socket client = serverSocket.accept();
+                    handleClient(client);
+                } catch (Exception ignored) {}
+            }
+        }
+
+        private void handleClient(Socket socket) {
+            try {
+                BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8)
+                );
+                String requestLine = reader.readLine();
+                if (requestLine == null) {
+                    socket.close();
+                    return;
+                }
+                String[] parts = requestLine.split(" ");
+                String rawPath = parts.length >= 2 ? parts[1] : "/";
+                int q = rawPath.indexOf('?');
+                if (q >= 0) rawPath = rawPath.substring(0, q);
+                if ("/".equals(rawPath) || rawPath.isEmpty()) rawPath = "/index.html";
+                String assetPath = "www" + rawPath;
+
+                byte[] body = readAsset(assetPath);
+                if (body == null) {
+                    assetPath = "www/index.html";
+                    body = readAsset(assetPath);
+                }
+                if (body == null) {
+                    body = "<h1>Not Found</h1>".getBytes(StandardCharsets.UTF_8);
+                }
+
+                String mime = guessMime(assetPath);
+                OutputStream out = socket.getOutputStream();
+                String headers = "HTTP/1.1 200 OK\r\n" +
+                    "Content-Type: " + mime + "\r\n" +
+                    "Content-Length: " + body.length + "\r\n" +
+                    "Access-Control-Allow-Origin: *\r\n" +
+                    "Connection: close\r\n\r\n";
+                out.write(headers.getBytes(StandardCharsets.US_ASCII));
+                out.write(body);
+                out.flush();
+                socket.close();
+            } catch (Exception ignored) {}
+        }
+
+        private byte[] readAsset(String path) {
+            try (InputStream is = assets.open(path)) {
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = is.read(buf)) != -1) baos.write(buf, 0, n);
+                return baos.toByteArray();
+            } catch (Exception e) {
+                return null;
+            }
+        }
+
+        private String guessMime(String path) {
+            String lower = path.toLowerCase();
+            if (lower.endsWith(".html")) return "text/html; charset=utf-8";
+            if (lower.endsWith(".js") || lower.endsWith(".mjs")) return "application/javascript; charset=utf-8";
+            if (lower.endsWith(".css")) return "text/css; charset=utf-8";
+            if (lower.endsWith(".json")) return "application/json; charset=utf-8";
+            if (lower.endsWith(".svg")) return "image/svg+xml";
+            if (lower.endsWith(".png")) return "image/png";
+            if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+            if (lower.endsWith(".webp")) return "image/webp";
+            if (lower.endsWith(".woff2")) return "font/woff2";
+            if (lower.endsWith(".wasm")) return "application/wasm";
+            return "application/octet-stream";
+        }
+    }
+}

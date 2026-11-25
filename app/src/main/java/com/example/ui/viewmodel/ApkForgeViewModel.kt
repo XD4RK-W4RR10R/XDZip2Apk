@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.generator.AndroidProjectGenerator
+import com.example.data.generator.LocalApkBuildResult
 import com.example.data.local.AppDatabase
 import com.example.data.local.SettingsDataStore
 import com.example.data.model.AppBuildConfig
@@ -15,6 +16,7 @@ import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubUser
 import com.example.data.model.ReleaseAsset
 import com.example.data.model.ScreenOrientationMode
+import com.example.data.model.SigningMode
 import com.example.data.model.SourceType
 import com.example.data.model.WorkflowJob
 import com.example.data.model.WorkflowRun
@@ -72,6 +74,12 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
 
     private val _pushProgress = MutableStateFlow(BuildPushProgress())
     val pushProgress: StateFlow<BuildPushProgress> = _pushProgress.asStateFlow()
+
+    private val _isBuildingInstantApk = MutableStateFlow(false)
+    val isBuildingInstantApk: StateFlow<Boolean> = _isBuildingInstantApk.asStateFlow()
+
+    private val _instantApkResult = MutableStateFlow<LocalApkBuildResult?>(null)
+    val instantApkResult: StateFlow<LocalApkBuildResult?> = _instantApkResult.asStateFlow()
 
     private val _workflowRuns = MutableStateFlow<List<WorkflowRun>>(emptyList())
     val workflowRuns: StateFlow<List<WorkflowRun>> = _workflowRuns.asStateFlow()
@@ -139,6 +147,20 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
     fun setSourceType(type: SourceType) = updateConfig { it.copy(sourceType = type) }
     fun setBuildTarget(target: BuildTarget) = updateConfig { it.copy(buildTarget = target) }
     fun setOrientation(mode: ScreenOrientationMode) = updateConfig { it.copy(orientation = mode) }
+    fun setSigningMode(mode: SigningMode) = updateConfig { it.copy(signingMode = mode) }
+
+    fun setKeystoreFile(uri: Uri, fileName: String) {
+        updateConfig {
+            it.copy(
+                signingMode = SigningMode.CUSTOM_KEYSTORE,
+                keystoreUriString = uri.toString(),
+                keystoreFileName = fileName.ifBlank { "release-keystore.jks" }
+            )
+        }
+        viewModelScope.launch {
+            _uiMessages.emit("Attached keystore: $fileName")
+        }
+    }
 
     fun loadProjectConfig(project: AppBuildConfig) {
         _config.value = project
@@ -193,16 +215,17 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 AndroidProjectGenerator.inspectZipSummary(getApplication(), uri)
-            }.onSuccess { (note, count) ->
+            }.onSuccess { inspection ->
                 _config.update {
                     it.copy(
                         sourceType = SourceType.PROJECT_ZIP,
                         zipFileName = displayName.ifBlank { "project-bundle.zip" },
                         zipFileUriString = uri.toString(),
-                        zipEntryCount = count
+                        zipEntryCount = inspection.entryCount,
+                        zipIsNodeProject = inspection.isNodeProject
                     )
                 }
-                _uiMessages.emit("Loaded ZIP: $count files ($note)")
+                _uiMessages.emit("Loaded ZIP: ${inspection.entryCount} files (${inspection.summaryNote})")
             }.onFailure {
                 _uiMessages.emit("Invalid ZIP file: ${it.localizedMessage}")
             }
@@ -230,6 +253,46 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
 
     fun getPreviewWorkflowYaml(): String =
         AndroidProjectGenerator.buildWorkflowYaml(_config.value)
+
+    // --- Instant On-Device APK Build (No GitHub Required) ---
+
+    fun buildInstantApk() {
+        val currentConfig = _config.value
+        viewModelScope.launch {
+            _isBuildingInstantApk.value = true
+            val savedId = repository.saveProject(currentConfig)
+            _config.update { it.copy(id = savedId) }
+
+            repository.buildInstantApkOnDevice(currentConfig)
+                .onSuccess { result ->
+                    _instantApkResult.value = result
+                    _uiMessages.emit("Generated ${result.fileName} (${result.savedLocationLabel})")
+                }
+                .onFailure { err ->
+                    _uiMessages.emit("Instant APK build failed: ${err.localizedMessage}")
+                }
+            _isBuildingInstantApk.value = false
+        }
+    }
+
+    fun saveInstantApkToUri(destinationUri: Uri) {
+        val result = _instantApkResult.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                getApplication<Application>().contentResolver.openOutputStream(destinationUri)?.use { out ->
+                    out.write(result.apkBytes)
+                } ?: error("Cannot open output stream")
+            }.onSuccess {
+                _uiMessages.emit("Saved ${result.fileName}")
+            }.onFailure {
+                _uiMessages.emit("Save failed: ${it.localizedMessage}")
+            }
+        }
+    }
+
+    fun dismissInstantApkResult() {
+        _instantApkResult.value = null
+    }
 
     // --- GitHub Auth & Repos ---
 
