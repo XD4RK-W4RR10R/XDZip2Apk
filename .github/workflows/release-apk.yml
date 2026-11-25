@@ -1,6 +1,8 @@
-name: Build & Release APK Forge
+name: Build & Release APK
 
 on:
+  release:
+    types: [published]
   push:
     tags:
       - "v*"
@@ -9,13 +11,13 @@ on:
       release_tag:
         description: "Release tag (e.g. v1.0.0)"
         required: false
-        default: "v1.0"
+        default: "v1.0.0"
 
 permissions:
   contents: write
 
 jobs:
-  build-release:
+  build-apk:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
@@ -59,17 +61,16 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'apkforge123' }}
         run: gradle assembleRelease assembleDebug --no-daemon
 
-      - name: Collect APK Artifacts
+      - name: Collect APK Files
         run: |
-          mkdir -p release-artifacts
-          find app/build/outputs/apk -name "*.apk" -exec cp {} release-artifacts/ \;
-          ls -lh release-artifacts/
+          mkdir -p release-apks
+          find app/build/outputs/apk -name "*.apk" -exec cp {} release-apks/ \;
+          ls -lh release-apks/
 
-      - name: Publish GitHub Release
+      - name: Attach APK to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event.inputs.release_tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || format('v1.0.{0}', github.run_number) }}
-          name: "APK Forge ${{ github.event.inputs.release_tag || format('Build #{0}', github.run_number) }}"
-          body: "Automated APK Forge release built via GitHub Actions."
+          tag_name: ${{ github.event.release.tag_name || github.event.inputs.release_tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || format('v1.0.{0}', github.run_number) }}
+          name: "APK Forge ${{ github.event.release.tag_name || github.event.inputs.release_tag || format('Build #{0}', github.run_number) }}"
           files: |
-            release-artifacts/*.apk
+            release-apks/*.apk
