@@ -123,7 +123,7 @@ object AndroidProjectGenerator {
         // If user uploaded a Native Android Gradle ZIP, preserve its native Kotlin/Java/Compose tree directly
         if (config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNativeAndroid) {
             val rawNativeEntries = extractZipEntries(context, config.zipFileUriString, targetPrefix = "")
-                .filterNot { it.path.equals(".github/workflows/apkforge-release.yml", ignoreCase = true) }
+                .filterNot { it.path.startsWith(".github/workflows/", ignoreCase = true) }
             if (rawNativeEntries.isNotEmpty()) {
                 val detectedGradle = detectNativeGradleVersion(rawNativeEntries)
                 files.clear()
@@ -329,7 +329,12 @@ object AndroidProjectGenerator {
 
     fun buildWorkflowYaml(config: AppBuildConfig, detectedGradleVersion: String? = null): String {
         val isNativeZip = config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNativeAndroid
-        val alias = config.keystoreAlias.ifBlank { "apkforge" }
+        val rawAlias = config.keystoreAlias.ifBlank { "apkforge" }
+        val alias = if (isNativeZip && config.signingMode == SigningMode.AUTO_KEYSTORE && rawAlias == "apkforge") {
+            "upload"
+        } else {
+            rawAlias
+        }
         val storePass = config.keystoreStorePass.ifBlank { "android" }
         val keyPass = config.keystoreKeyPass.ifBlank { "android" }
         val gradleVersion = detectedGradleVersion ?: if (isNativeZip) "9.3.1" else "8.10.2"
@@ -385,8 +390,10 @@ object AndroidProjectGenerator {
                       elif [ ! -f debug.keystore ]; then
                         keytool -genkeypair -noprompt -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
                       fi
-                      if [ ! -f my-upload-key.jks ]; then
-                        keytool -genkeypair -noprompt -keystore my-upload-key.jks -storepass "$storePass" -alias upload -keypass "$keyPass" -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=XDAIStudio, OU=Mobile, O=XDAIStudio, C=US"
+                      if [ -f app/release-keystore.jks ] && [ ! -f my-upload-key.jks ]; then
+                        cp app/release-keystore.jks my-upload-key.jks
+                      elif [ ! -f my-upload-key.jks ]; then
+                        keytool -genkeypair -noprompt -keystore my-upload-key.jks -storepass "$storePass" -alias "$alias" -keypass "$keyPass" -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=XDAIStudio, OU=Mobile, O=XDAIStudio, C=US"
                       fi
                       echo "KEYSTORE_PATH=${'$'}GITHUB_WORKSPACE/my-upload-key.jks" >> "${'$'}GITHUB_ENV"
                       echo "STORE_PASSWORD=$storePass" >> "${'$'}GITHUB_ENV"
@@ -458,14 +465,16 @@ object AndroidProjectGenerator {
                       K_PASS="${'$'}{KEY_PASSWORD:-$keyPass}"
                       if [ -f ./gradlew ]; then
                         ./gradlew $gradleTasks --no-daemon --no-parallel --max-workers=2 --no-configuration-cache \
-                          -Dkotlin.compiler.execution.strategy=in-process -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Djava.awt.headless=true -Dfile.encoding=UTF-8" \
+                          -Dkotlin.compiler.execution.strategy=in-process -Pksp.incremental=false \
+                          -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Djava.awt.headless=true -Dfile.encoding=UTF-8" \
                           -Pandroid.injected.signing.store.file="${'$'}KS_PATH" \
                           -Pandroid.injected.signing.store.password="${'$'}KS_PASS" \
                           -Pandroid.injected.signing.key.alias="${'$'}KS_ALIAS" \
                           -Pandroid.injected.signing.key.password="${'$'}K_PASS"
                       else
                         gradle $gradleTasks --no-daemon --no-parallel --max-workers=2 --no-configuration-cache \
-                          -Dkotlin.compiler.execution.strategy=in-process -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Djava.awt.headless=true -Dfile.encoding=UTF-8" \
+                          -Dkotlin.compiler.execution.strategy=in-process -Pksp.incremental=false \
+                          -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Djava.awt.headless=true -Dfile.encoding=UTF-8" \
                           -Pandroid.injected.signing.store.file="${'$'}KS_PATH" \
                           -Pandroid.injected.signing.store.password="${'$'}KS_PASS" \
                           -Pandroid.injected.signing.key.alias="${'$'}KS_ALIAS" \
@@ -478,14 +487,26 @@ object AndroidProjectGenerator {
             """.trimEnd()
         }
 
-        val gradleEnvBlock = if (config.signingMode == SigningMode.GITHUB_SECRETS) {
-            """
+        val gradleEnvBlock = when {
+            config.signingMode == SigningMode.GITHUB_SECRETS && isNativeZip -> """
+                    env:
+                      JAVA_TOOL_OPTIONS: "-Djava.awt.headless=true"
+                      KEYSTORE_PASSWORD: ${'$'}{{ secrets.KEYSTORE_PASSWORD || 'android' }}
+                      KEY_ALIAS: ${'$'}{{ secrets.KEY_ALIAS || '$alias' }}
+                      KEY_PASSWORD: ${'$'}{{ secrets.KEY_PASSWORD || 'android' }}
+            """.trimEnd()
+            config.signingMode == SigningMode.GITHUB_SECRETS -> """
                     env:
                       KEYSTORE_PASSWORD: ${'$'}{{ secrets.KEYSTORE_PASSWORD || 'android' }}
                       KEY_ALIAS: ${'$'}{{ secrets.KEY_ALIAS || '$alias' }}
                       KEY_PASSWORD: ${'$'}{{ secrets.KEY_PASSWORD || 'android' }}
             """.trimEnd()
-        } else ""
+            isNativeZip -> """
+                    env:
+                      JAVA_TOOL_OPTIONS: "-Djava.awt.headless=true"
+            """.trimEnd()
+            else -> ""
+        }
 
         val collectStep = """
                   - name: Collect & Ensure Auto-Signed Artifacts

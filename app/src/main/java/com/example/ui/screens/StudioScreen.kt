@@ -1396,12 +1396,12 @@ private fun NativeSourceInstantGuideDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "$zipFileName contains raw Kotlin/Jetpack Compose Gradle source files without a pre-built .apk.",
+                    text = "$zipFileName is a raw Kotlin/Jetpack Compose Gradle source archive without a pre-built .apk.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "• Offline Instant APK builds Web/HTML/AI Studio React ZIPs or archives containing a pre-built .apk.\n• Raw Kotlin + Android SDK 36.1 source compiles via GitHub Cloud Build (auto-signed APK & AAB) or by exporting the Gradle ZIP.",
+                    text = "• Offline Instant APK (No GitHub): Compiles Web URLs, HTML, Google AI Studio React/Vite ZIPs, or archives containing a pre-built .apk directly on your phone.\n• Raw Kotlin + Android SDK 36.1 Source: Websites like apkbuilder compile Gradle on a remote Linux server. Tap below to compile your native APK/AAB automatically on GitHub Cloud or export the ready Gradle ZIP.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
