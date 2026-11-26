@@ -222,12 +222,13 @@ class ExampleRobolectricTest {
 
         assertTrue(analysis.isNativeAndroid)
         assertFalse(analysis.isNodeProject)
+        assertFalse(analysis.hasPrebuiltApk)
         assertEquals("Turbo Calc", analysis.detectedAppName)
         assertEquals("com.turbo.calculator", analysis.detectedPackageName)
         assertTrue(analysis.detectedPermissions.camera)
 
         val config = AppBuildConfig(
-            appName = analysis.detectedAppName!!,
+            appName = "Turbo Calc Pro",
             packageName = analysis.detectedPackageName!!,
             sourceType = SourceType.PROJECT_ZIP,
             zipFileName = "native_android_sample.zip",
@@ -242,6 +243,9 @@ class ExampleRobolectricTest {
         assertTrue(paths.contains("app/src/main/java/com/turbo/calculator/MainActivity.kt"))
         assertTrue(paths.contains("app/build.gradle.kts"))
         assertFalse(paths.any { it.startsWith("web-src/") })
+        val stringsContent = generated.first { it.path == "app/src/main/res/values/strings.xml" }
+            .bytes.toString(Charsets.UTF_8)
+        assertTrue(stringsContent.contains("Turbo Calc Pro"))
 
         // Verify raw native Kotlin source ZIP gives clear guidance if Instant Web mode is clicked
         var caughtGuidance = false
@@ -270,6 +274,13 @@ class ExampleRobolectricTest {
             zos.closeEntry()
         }
 
+        val analysis = WebBundlePreparer.inspectAndCacheZip(
+            context = context,
+            uri = Uri.fromFile(zipWithApk),
+            displayName = "prebuilt_bundle.zip"
+        )
+        assertTrue(analysis.hasPrebuiltApk)
+
         val result = OnDeviceApkBuilder.buildInstantApk(
             context = context,
             config = AppBuildConfig(
@@ -277,8 +288,9 @@ class ExampleRobolectricTest {
                 packageName = "com.xdaistudio.prebuilt",
                 sourceType = SourceType.PROJECT_ZIP,
                 zipFileName = "prebuilt_bundle.zip",
-                zipFileUriString = Uri.fromFile(zipWithApk).toString(),
-                zipIsNativeAndroid = true
+                zipFileUriString = analysis.cachedZipUriString,
+                zipIsNativeAndroid = true,
+                zipHasPrebuiltApk = analysis.hasPrebuiltApk
             )
         )
         assertTrue(result.apkBytes.isNotEmpty())

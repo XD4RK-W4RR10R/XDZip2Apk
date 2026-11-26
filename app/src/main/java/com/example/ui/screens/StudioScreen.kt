@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -30,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Archive
@@ -47,12 +49,16 @@ import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -77,8 +83,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.AppBuildConfig
@@ -109,8 +117,13 @@ fun StudioScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val isNativeProject = config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNativeAndroid
+    val isConnectingGitHub by viewModel.isConnectingGitHub.collectAsStateWithLifecycle()
+    val githubError by viewModel.githubError.collectAsStateWithLifecycle()
+
     var showPreview by remember { mutableStateOf(false) }
     var showYaml by remember { mutableStateOf(false) }
+    var showQuickConnectDialog by remember { mutableStateOf(false) }
     var showSplashSettings by remember { mutableStateOf(false) }
     var showAdvancedWebView by remember { mutableStateOf(false) }
     var showPermissionOverrides by remember { mutableStateOf(false) }
@@ -407,7 +420,11 @@ fun StudioScreen(
                                         border = BorderStroke(1.dp, ForgeEmerald.copy(alpha = 0.4f))
                                     ) {
                                         Text(
-                                            text = "Native Android Gradle Project (Auto-Signed APK)",
+                                            text = if (config.zipHasPrebuiltApk) {
+                                                "Pre-built APK + Native Android Archive"
+                                            } else {
+                                                "Native Android Gradle Project (Cloud Build)"
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = ForgeEmerald,
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -446,15 +463,28 @@ fun StudioScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = { showPreview = true },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("preview_webview_button")
-                    ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Live Preview")
+                    if (!isNativeProject) {
+                        OutlinedButton(
+                            onClick = { showPreview = true },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("preview_webview_button")
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Live Preview")
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { showYaml = true },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("preview_workflow_button")
+                        ) {
+                            Icon(Icons.Rounded.Terminal, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Build Workflow")
+                        }
                     }
                     OutlinedButton(
                         onClick = { viewModel.saveCurrentProject() },
@@ -473,8 +503,12 @@ fun StudioScreen(
         // 2. App Identity, Icon & Splash Screen
         item {
             ForgeSectionCard(
-                title = "2. Identity, Icon & Splash",
-                subtitle = "Configure launcher name, package ID, splash & offline fallback"
+                title = if (isNativeProject) "2. Native App Identity & Icon" else "2. Identity, Icon & Splash",
+                subtitle = if (isNativeProject) {
+                    "Auto-detected from your Android project (edit App Name or Signing)"
+                } else {
+                    "Configure launcher name, package ID, splash & offline fallback"
+                }
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -597,167 +631,206 @@ fun StudioScreen(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
-                Text("Screen Orientation", style = MaterialTheme.typography.titleSmall)
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ScreenOrientationMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = config.orientation == mode,
-                            onClick = { viewModel.setOrientation(mode) },
-                            label = { Text(mode.label) },
-                            modifier = Modifier.testTag("orientation_${mode.name.lowercase()}")
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                Text("Brand Accent Color", style = MaterialTheme.typography.titleSmall)
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    accentSwatches.forEach { hex ->
-                        val color = Color(android.graphics.Color.parseColor(hex))
-                        val isSelected = config.accentHex.equals(hex, ignoreCase = true)
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(color)
-                                .border(
-                                    width = if (isSelected) 3.dp else 1.dp,
-                                    color = if (isSelected) Color.White else Color.Transparent,
-                                    shape = CircleShape
-                                )
-                                .clickable { viewModel.updateConfig { it.copy(accentHex = hex) } }
-                                .testTag("accent_$hex")
-                        )
-                    }
-                }
-
-                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
-
-                ExpandableHeaderRow(
-                    title = "Splash Screen & Offline Fallback",
-                    expanded = showSplashSettings,
-                    onClick = { showSplashSettings = !showSplashSettings },
-                    tag = "toggle_splash_section"
-                )
-
-                AnimatedVisibility(visible = showSplashSettings) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        EngineSwitchRow(
-                            title = "Startup Splash Screen",
-                            subtitle = "Show branded launch overlay on cold start",
-                            checked = config.enableSplashScreen,
-                            tag = "switch_splash",
-                            onCheckedChange = { c -> viewModel.updateConfig { it.copy(enableSplashScreen = c) } }
-                        )
-                        if (config.enableSplashScreen) {
-                            OutlinedTextField(
-                                value = config.splashTagline,
-                                onValueChange = { v -> viewModel.updateConfig { it.copy(splashTagline = v) } },
-                                label = { Text("Splash Tagline") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
+                if (!isNativeProject) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text("Screen Orientation", style = MaterialTheme.typography.titleSmall)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ScreenOrientationMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = config.orientation == mode,
+                                onClick = { viewModel.setOrientation(mode) },
+                                label = { Text(mode.label) },
+                                modifier = Modifier.testTag("orientation_${mode.name.lowercase()}")
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf(800 to "0.8s", 1200 to "1.2s", 2000 to "2.0s").forEach { (ms, label) ->
-                                    FilterChip(
-                                        selected = config.splashDurationMs == ms,
-                                        onClick = { viewModel.updateConfig { it.copy(splashDurationMs = ms) } },
-                                        label = { Text(label) }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text("Brand Accent Color", style = MaterialTheme.typography.titleSmall)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        accentSwatches.forEach { hex ->
+                            val color = Color(android.graphics.Color.parseColor(hex))
+                            val isSelected = config.accentHex.equals(hex, ignoreCase = true)
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(color)
+                                    .border(
+                                        width = if (isSelected) 3.dp else 1.dp,
+                                        color = if (isSelected) Color.White else Color.Transparent,
+                                        shape = CircleShape
                                     )
+                                    .clickable { viewModel.updateConfig { it.copy(accentHex = hex) } }
+                                    .testTag("accent_$hex")
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+
+                    ExpandableHeaderRow(
+                        title = "Splash Screen & Offline Fallback",
+                        expanded = showSplashSettings,
+                        onClick = { showSplashSettings = !showSplashSettings },
+                        tag = "toggle_splash_section"
+                    )
+
+                    AnimatedVisibility(visible = showSplashSettings) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            EngineSwitchRow(
+                                title = "Startup Splash Screen",
+                                subtitle = "Show branded launch overlay on cold start",
+                                checked = config.enableSplashScreen,
+                                tag = "switch_splash",
+                                onCheckedChange = { c -> viewModel.updateConfig { it.copy(enableSplashScreen = c) } }
+                            )
+                            if (config.enableSplashScreen) {
+                                OutlinedTextField(
+                                    value = config.splashTagline,
+                                    onValueChange = { v -> viewModel.updateConfig { it.copy(splashTagline = v) } },
+                                    label = { Text("Splash Tagline") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(800 to "0.8s", 1200 to "1.2s", 2000 to "2.0s").forEach { (ms, label) ->
+                                        FilterChip(
+                                            selected = config.splashDurationMs == ms,
+                                            onClick = { viewModel.updateConfig { it.copy(splashDurationMs = ms) } },
+                                            label = { Text(label) }
+                                        )
+                                    }
                                 }
                             }
-                        }
-                        EngineSwitchRow(
-                            title = "Custom Offline Fallback",
-                            subtitle = "Show clean retry screen if internet is unavailable",
-                            checked = config.enableOfflinePage,
-                            tag = "switch_offline",
-                            onCheckedChange = { c -> viewModel.updateConfig { it.copy(enableOfflinePage = c) } }
-                        )
-                        if (config.enableOfflinePage) {
-                            OutlinedTextField(
-                                value = config.offlineMessage,
-                                onValueChange = { v -> viewModel.updateConfig { it.copy(offlineMessage = v) } },
-                                label = { Text("Offline Screen Message") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
+                            EngineSwitchRow(
+                                title = "Custom Offline Fallback",
+                                subtitle = "Show clean retry screen if internet is unavailable",
+                                checked = config.enableOfflinePage,
+                                tag = "switch_offline",
+                                onCheckedChange = { c -> viewModel.updateConfig { it.copy(enableOfflinePage = c) } }
                             )
+                            if (config.enableOfflinePage) {
+                                OutlinedTextField(
+                                    value = config.offlineMessage,
+                                    onValueChange = { v -> viewModel.updateConfig { it.copy(offlineMessage = v) } },
+                                    label = { Text("Offline Screen Message") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // 3. WebView Engine, Permissions & Advanced Injection
+        // 3. Engine / Native Project & Permissions
         item {
             ForgeSectionCard(
-                title = "3. WebView Engine & Permissions",
-                subtitle = "Runtime controls and permissions compiled into your APK"
+                title = if (isNativeProject) "3. Native Android Project & Permissions" else "3. WebView Engine & Permissions",
+                subtitle = if (isNativeProject) {
+                    "Native Kotlin/Compose Gradle project preserved intact with detected permissions"
+                } else {
+                    "Runtime controls and permissions compiled into your APK"
+                }
             ) {
-                EngineSwitchRow(
-                    title = "JavaScript Engine",
-                    subtitle = "Enable interactive scripts & modern web apps",
-                    checked = config.jsEnabled,
-                    tag = "switch_js",
-                    onCheckedChange = { c -> viewModel.updateConfig { it.copy(jsEnabled = c) } }
-                )
-                EngineSwitchRow(
-                    title = "DOM & LocalStorage",
-                    subtitle = "Persist web app state & offline cache",
-                    checked = config.domStorageEnabled,
-                    tag = "switch_dom",
-                    onCheckedChange = { c -> viewModel.updateConfig { it.copy(domStorageEnabled = c) } }
-                )
-                EngineSwitchRow(
-                    title = "Top Loading Progress Bar",
-                    subtitle = "Show slim page loading indicator",
-                    checked = config.showProgressBar,
-                    tag = "switch_progress_bar",
-                    onCheckedChange = { c -> viewModel.updateConfig { it.copy(showProgressBar = c) } }
-                )
-                EngineSwitchRow(
-                    title = "Pull-to-Refresh",
-                    subtitle = "Swipe down to reload page",
-                    checked = config.pullToRefresh,
-                    tag = "switch_refresh",
-                    onCheckedChange = { c -> viewModel.updateConfig { it.copy(pullToRefresh = c) } }
-                )
-                EngineSwitchRow(
-                    title = "Pinch-to-Zoom",
-                    subtitle = "Allow zoom controls inside WebView",
-                    checked = config.zoomEnabled,
-                    tag = "switch_zoom",
-                    onCheckedChange = { c -> viewModel.updateConfig { it.copy(zoomEnabled = c) } }
-                )
-                EngineSwitchRow(
-                    title = "File Upload & Downloads",
-                    subtitle = "WebChromeClient file picker & DownloadManager",
-                    checked = config.allowFileAccess,
-                    tag = "switch_files",
-                    onCheckedChange = { c -> viewModel.updateConfig { it.copy(allowFileAccess = c) } }
-                )
-                EngineSwitchRow(
-                    title = "Open External Links in Browser",
-                    subtitle = "Route third-party domains outside the app",
-                    checked = config.openExternalInBrowser,
-                    tag = "switch_external",
-                    onCheckedChange = { c -> viewModel.updateConfig { it.copy(openExternalInBrowser = c) } }
-                )
-                EngineSwitchRow(
-                    title = "Fullscreen Immersive Mode",
-                    subtitle = "Hide system status and navigation bars",
-                    checked = config.fullscreenMode,
-                    tag = "switch_fullscreen",
-                    onCheckedChange = { c -> viewModel.updateConfig { it.copy(fullscreenMode = c) } }
-                )
+                if (isNativeProject) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            "Kotlin / Compose Gradle",
+                            "Auto-Signed Release APK",
+                            "SDK 36.1 Cloud Compiler"
+                        ).forEach { badge ->
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                border = BorderStroke(1.dp, ForgeIndigo.copy(alpha = 0.4f))
+                            ) {
+                                Text(
+                                    text = badge,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Your native Activities, Jetpack Compose UI, Gradle dependencies, and AndroidManifest.xml inside the ZIP are compiled directly—no WebView wrapper is added.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+                } else {
+                    EngineSwitchRow(
+                        title = "JavaScript Engine",
+                        subtitle = "Enable interactive scripts & modern web apps",
+                        checked = config.jsEnabled,
+                        tag = "switch_js",
+                        onCheckedChange = { c -> viewModel.updateConfig { it.copy(jsEnabled = c) } }
+                    )
+                    EngineSwitchRow(
+                        title = "DOM & LocalStorage",
+                        subtitle = "Persist web app state & offline cache",
+                        checked = config.domStorageEnabled,
+                        tag = "switch_dom",
+                        onCheckedChange = { c -> viewModel.updateConfig { it.copy(domStorageEnabled = c) } }
+                    )
+                    EngineSwitchRow(
+                        title = "Top Loading Progress Bar",
+                        subtitle = "Show slim page loading indicator",
+                        checked = config.showProgressBar,
+                        tag = "switch_progress_bar",
+                        onCheckedChange = { c -> viewModel.updateConfig { it.copy(showProgressBar = c) } }
+                    )
+                    EngineSwitchRow(
+                        title = "Pull-to-Refresh",
+                        subtitle = "Swipe down to reload page",
+                        checked = config.pullToRefresh,
+                        tag = "switch_refresh",
+                        onCheckedChange = { c -> viewModel.updateConfig { it.copy(pullToRefresh = c) } }
+                    )
+                    EngineSwitchRow(
+                        title = "Pinch-to-Zoom",
+                        subtitle = "Allow zoom controls inside WebView",
+                        checked = config.zoomEnabled,
+                        tag = "switch_zoom",
+                        onCheckedChange = { c -> viewModel.updateConfig { it.copy(zoomEnabled = c) } }
+                    )
+                    EngineSwitchRow(
+                        title = "File Upload & Downloads",
+                        subtitle = "WebChromeClient file picker & DownloadManager",
+                        checked = config.allowFileAccess,
+                        tag = "switch_files",
+                        onCheckedChange = { c -> viewModel.updateConfig { it.copy(allowFileAccess = c) } }
+                    )
+                    EngineSwitchRow(
+                        title = "Open External Links in Browser",
+                        subtitle = "Route third-party domains outside the app",
+                        checked = config.openExternalInBrowser,
+                        tag = "switch_external",
+                        onCheckedChange = { c -> viewModel.updateConfig { it.copy(openExternalInBrowser = c) } }
+                    )
+                    EngineSwitchRow(
+                        title = "Fullscreen Immersive Mode",
+                        subtitle = "Hide system status and navigation bars",
+                        checked = config.fullscreenMode,
+                        tag = "switch_fullscreen",
+                        onCheckedChange = { c -> viewModel.updateConfig { it.copy(fullscreenMode = c) } }
+                    )
 
-                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
@@ -808,77 +881,79 @@ fun StudioScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
-                ExpandableHeaderRow(
-                    title = "Manual Permission Override (Optional)",
-                    expanded = showPermissionOverrides,
-                    onClick = { showPermissionOverrides = !showPermissionOverrides },
-                    tag = "toggle_permission_overrides"
-                )
-                AnimatedVisibility(visible = showPermissionOverrides) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        FilterChip(
-                            selected = config.permLocation,
-                            onClick = { viewModel.updateConfig { it.copy(permLocation = !it.permLocation) } },
-                            label = { Text("Location") },
-                            modifier = Modifier.testTag("perm_location_chip")
-                        )
-                        FilterChip(
-                            selected = config.permCamera,
-                            onClick = { viewModel.updateConfig { it.copy(permCamera = !it.permCamera) } },
-                            label = { Text("Camera") },
-                            modifier = Modifier.testTag("perm_camera_chip")
-                        )
-                        FilterChip(
-                            selected = config.permMicrophone,
-                            onClick = { viewModel.updateConfig { it.copy(permMicrophone = !it.permMicrophone) } },
-                            label = { Text("Microphone") },
-                            modifier = Modifier.testTag("perm_mic_chip")
-                        )
-                        FilterChip(
-                            selected = config.permVibrate,
-                            onClick = { viewModel.updateConfig { it.copy(permVibrate = !it.permVibrate) } },
-                            label = { Text("Vibrate") },
-                            modifier = Modifier.testTag("perm_vibrate_chip")
-                        )
-                        FilterChip(
-                            selected = config.permNotifications,
-                            onClick = { viewModel.updateConfig { it.copy(permNotifications = !it.permNotifications) } },
-                            label = { Text("Notifications") },
-                            modifier = Modifier.testTag("perm_notifications_chip")
-                        )
+                if (!isNativeProject) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    ExpandableHeaderRow(
+                        title = "Manual Permission Override (Optional)",
+                        expanded = showPermissionOverrides,
+                        onClick = { showPermissionOverrides = !showPermissionOverrides },
+                        tag = "toggle_permission_overrides"
+                    )
+                    AnimatedVisibility(visible = showPermissionOverrides) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            FilterChip(
+                                selected = config.permLocation,
+                                onClick = { viewModel.updateConfig { it.copy(permLocation = !it.permLocation) } },
+                                label = { Text("Location") },
+                                modifier = Modifier.testTag("perm_location_chip")
+                            )
+                            FilterChip(
+                                selected = config.permCamera,
+                                onClick = { viewModel.updateConfig { it.copy(permCamera = !it.permCamera) } },
+                                label = { Text("Camera") },
+                                modifier = Modifier.testTag("perm_camera_chip")
+                            )
+                            FilterChip(
+                                selected = config.permMicrophone,
+                                onClick = { viewModel.updateConfig { it.copy(permMicrophone = !it.permMicrophone) } },
+                                label = { Text("Microphone") },
+                                modifier = Modifier.testTag("perm_mic_chip")
+                            )
+                            FilterChip(
+                                selected = config.permVibrate,
+                                onClick = { viewModel.updateConfig { it.copy(permVibrate = !it.permVibrate) } },
+                                label = { Text("Vibrate") },
+                                modifier = Modifier.testTag("perm_vibrate_chip")
+                            )
+                            FilterChip(
+                                selected = config.permNotifications,
+                                onClick = { viewModel.updateConfig { it.copy(permNotifications = !it.permNotifications) } },
+                                label = { Text("Notifications") },
+                                modifier = Modifier.testTag("perm_notifications_chip")
+                            )
+                        }
                     }
-                }
 
-                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
-                ExpandableHeaderRow(
-                    title = "User-Agent & Custom JS Injection",
-                    expanded = showAdvancedWebView,
-                    onClick = { showAdvancedWebView = !showAdvancedWebView },
-                    tag = "toggle_advanced_webview"
-                )
-                AnimatedVisibility(visible = showAdvancedWebView) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(
-                            value = config.customUserAgent,
-                            onValueChange = { v -> viewModel.updateConfig { it.copy(customUserAgent = v) } },
-                            label = { Text("Custom User-Agent (Optional)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = config.customJsInjection,
-                            onValueChange = { v -> viewModel.updateConfig { it.copy(customJsInjection = v) } },
-                            label = { Text("Inject JavaScript on Page Finish (Optional)") },
-                            minLines = 2,
-                            maxLines = 5,
-                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                    ExpandableHeaderRow(
+                        title = "User-Agent & Custom JS Injection",
+                        expanded = showAdvancedWebView,
+                        onClick = { showAdvancedWebView = !showAdvancedWebView },
+                        tag = "toggle_advanced_webview"
+                    )
+                    AnimatedVisibility(visible = showAdvancedWebView) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = config.customUserAgent,
+                                onValueChange = { v -> viewModel.updateConfig { it.copy(customUserAgent = v) } },
+                                label = { Text("Custom User-Agent (Optional)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = config.customJsInjection,
+                                onValueChange = { v -> viewModel.updateConfig { it.copy(customJsInjection = v) } },
+                                label = { Text("Inject JavaScript on Page Finish (Optional)") },
+                                minLines = 2,
+                                maxLines = 5,
+                                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                 }
             }
@@ -887,7 +962,7 @@ fun StudioScreen(
         // 4. Signing, AdMob & GitHub Release Build
         item {
             ForgeSectionCard(
-                title = "4. Signing, AdMob & Release Build",
+                title = if (isNativeProject) "4. Signing & Native Release Build" else "4. Signing, AdMob & Release Build",
                 subtitle = "Compiles via GitHub Actions and publishes to GitHub Releases"
             ) {
                 ExpandableHeaderRow(
@@ -967,46 +1042,48 @@ fun StudioScreen(
                     }
                 }
 
-                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                if (!isNativeProject) {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
-                ExpandableHeaderRow(
-                    title = "AdMob Monetization (Optional)",
-                    icon = Icons.Rounded.Settings,
-                    expanded = showMonetization,
-                    onClick = { showMonetization = !showMonetization },
-                    tag = "toggle_admob_section"
-                )
+                    ExpandableHeaderRow(
+                        title = "AdMob Monetization (Optional)",
+                        icon = Icons.Rounded.Settings,
+                        expanded = showMonetization,
+                        onClick = { showMonetization = !showMonetization },
+                        tag = "toggle_admob_section"
+                    )
 
-                AnimatedVisibility(visible = showMonetization) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(
-                            value = config.admobAppId,
-                            onValueChange = { v -> viewModel.updateConfig { it.copy(admobAppId = v) } },
-                            label = { Text("AdMob App ID") },
-                            placeholder = { Text("ca-app-pub-xxxxxxxxxxxxxxxx~yyyyyyyyyy") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("admob_app_id_input")
-                        )
-                        OutlinedTextField(
-                            value = config.admobBannerId,
-                            onValueChange = { v -> viewModel.updateConfig { it.copy(admobBannerId = v) } },
-                            label = { Text("Banner Ad Unit ID") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("admob_banner_id_input")
-                        )
-                        OutlinedTextField(
-                            value = config.admobInterstitialId,
-                            onValueChange = { v -> viewModel.updateConfig { it.copy(admobInterstitialId = v) } },
-                            label = { Text("Interstitial Ad Unit ID") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("admob_interstitial_id_input")
-                        )
+                    AnimatedVisibility(visible = showMonetization) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = config.admobAppId,
+                                onValueChange = { v -> viewModel.updateConfig { it.copy(admobAppId = v) } },
+                                label = { Text("AdMob App ID") },
+                                placeholder = { Text("ca-app-pub-xxxxxxxxxxxxxxxx~yyyyyyyyyy") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("admob_app_id_input")
+                            )
+                            OutlinedTextField(
+                                value = config.admobBannerId,
+                                onValueChange = { v -> viewModel.updateConfig { it.copy(admobBannerId = v) } },
+                                label = { Text("Banner Ad Unit ID") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("admob_banner_id_input")
+                            )
+                            OutlinedTextField(
+                                value = config.admobInterstitialId,
+                                onValueChange = { v -> viewModel.updateConfig { it.copy(admobInterstitialId = v) } },
+                                label = { Text("Interstitial Ad Unit ID") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("admob_interstitial_id_input")
+                            )
+                        }
                     }
                 }
 
@@ -1064,7 +1141,13 @@ fun StudioScreen(
                     color = MaterialTheme.colorScheme.background,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onNavigateToGitHub() }
+                        .clickable {
+                            if (githubUser == null) {
+                                showQuickConnectDialog = true
+                            } else {
+                                onNavigateToGitHub()
+                            }
+                        }
                 ) {
                     Row(
                         modifier = Modifier.padding(12.dp),
@@ -1090,15 +1173,23 @@ fun StudioScreen(
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
-                        TextButton(onClick = onNavigateToGitHub) {
-                            Text("Change")
+                        TextButton(
+                            onClick = {
+                                if (githubUser == null) {
+                                    showQuickConnectDialog = true
+                                } else {
+                                    onNavigateToGitHub()
+                                }
+                            }
+                        ) {
+                            Text(if (githubUser == null) "Connect" else "Change")
                         }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                if (config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNativeAndroid) {
+                if (isNativeProject) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = ForgeEmeraldContainer,
@@ -1106,7 +1197,11 @@ fun StudioScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Native Kotlin/Java Gradle ZIP ready: GitHub Cloud Build compiles native source into an auto-signed Release APK & AAB. (Instant mode also auto-signs if ZIP contains a pre-built .apk)",
+                            text = if (config.zipHasPrebuiltApk) {
+                                "Pre-built APK found inside archive! Tap Instant Auto-Sign below for an offline signed APK, or compile full native source via GitHub Cloud Release."
+                            } else {
+                                "Native Kotlin/Compose Gradle source ready. Tap below to compile your native Android project with SDK 36.1 & auto-signing directly into a downloadable Release APK & AAB."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = ForgeEmerald,
                             modifier = Modifier.padding(12.dp)
@@ -1115,86 +1210,80 @@ fun StudioScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                 }
 
+                if (!isNativeProject || config.zipHasPrebuiltApk) {
+                    Button(
+                        onClick = { viewModel.buildInstantApk() },
+                        enabled = !isBuildingInstantApk,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .testTag("build_instant_apk_button")
+                    ) {
+                        if (isBuildingInstantApk) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text("Generating Signed APK...", style = MaterialTheme.typography.labelLarge)
+                        } else {
+                            Icon(Icons.Rounded.Android, contentDescription = null)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = if (isNativeProject) {
+                                    "Instant Auto-Sign Prebuilt APK (No GitHub)"
+                                } else {
+                                    "Generate Instant APK (No GitHub)"
+                                },
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+
                 Button(
-                    onClick = { viewModel.buildInstantApk() },
-                    enabled = !isBuildingInstantApk,
+                    onClick = {
+                        if (githubUser == null) {
+                            showQuickConnectDialog = true
+                        } else {
+                            viewModel.startGitHubApkBuild()
+                        }
+                    },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNativeAndroid) {
-                            MaterialTheme.colorScheme.secondary
-                        } else {
+                        containerColor = if (isNativeProject && !config.zipHasPrebuiltApk) {
                             MaterialTheme.colorScheme.primary
-                        },
-                        contentColor = if (config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNativeAndroid) {
-                            MaterialTheme.colorScheme.onSecondary
                         } else {
+                            MaterialTheme.colorScheme.secondary
+                        },
+                        contentColor = if (isNativeProject && !config.zipHasPrebuiltApk) {
                             MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSecondary
                         }
                     ),
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(54.dp)
-                        .testTag("build_instant_apk_button")
-                ) {
-                    if (isBuildingInstantApk) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text("Generating Signed APK...", style = MaterialTheme.typography.labelLarge)
-                    } else {
-                        Icon(Icons.Rounded.Android, contentDescription = null)
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = if (config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNativeAndroid) {
-                                "Instant Auto-Sign Prebuilt APK (No GitHub)"
-                            } else {
-                                "Generate Instant APK (No GitHub)"
-                            },
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Button(
-                    onClick = {
-                        if (githubUser == null) {
-                            onNavigateToGitHub()
-                        } else {
-                            viewModel.startGitHubApkBuild()
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNativeAndroid) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.secondary
-                        },
-                        contentColor = if (config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNativeAndroid) {
-                            MaterialTheme.colorScheme.onPrimary
-                        } else {
-                            MaterialTheme.colorScheme.onSecondary
-                        }
-                    ),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
                         .testTag("build_apk_on_github_button")
                 ) {
                     Icon(Icons.Rounded.RocketLaunch, contentDescription = null)
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = when {
-                            githubUser == null && config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNativeAndroid ->
-                                "Connect GitHub to Build Native APK"
+                            githubUser == null && isNativeProject ->
+                                "Connect GitHub & Build Native APK"
                             githubUser == null ->
                                 "Connect GitHub for Cloud Release"
-                            config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNativeAndroid ->
+                            isNativeProject ->
                                 "Build Native Auto-Signed APK (GitHub Release)"
                             else ->
                                 "Build APK & Publish GitHub Release"
@@ -1249,6 +1338,120 @@ fun StudioScreen(
             onDismiss = { showYaml = false }
         )
     }
+
+    if (showQuickConnectDialog) {
+        QuickConnectGitHubDialog(
+            isConnecting = isConnectingGitHub,
+            error = githubError,
+            onOpenTokenPage = {
+                val url = "https://github.com/settings/tokens/new?scopes=repo,workflow&description=XDAIStudio"
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                }
+            },
+            onConnectAndBuild = { token ->
+                showQuickConnectDialog = false
+                viewModel.connectGitHubAndStartBuild(token)
+            },
+            onOpenAccountTab = {
+                showQuickConnectDialog = false
+                onNavigateToGitHub()
+            },
+            onDismiss = { showQuickConnectDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun QuickConnectGitHubDialog(
+    isConnecting: Boolean,
+    error: String?,
+    onOpenTokenPage: () -> Unit,
+    onConnectAndBuild: (String) -> Unit,
+    onOpenAccountTab: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var tokenInput by remember { mutableStateOf("") }
+    var showToken by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Connect GitHub Cloud Compiler") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Paste a GitHub Personal Access Token (repo + workflow scopes) to compile and publish your signed APK to GitHub Releases.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = tokenInput,
+                    onValueChange = { tokenInput = it },
+                    label = { Text("GitHub PAT (ghp_...)") },
+                    singleLine = true,
+                    visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showToken = !showToken }) {
+                            Icon(
+                                imageVector = if (showToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = "Toggle token visibility"
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("quick_github_token_input")
+                )
+                if (!error.isNullOrBlank()) {
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onOpenTokenPage,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Get Token")
+                    }
+                    TextButton(
+                        onClick = onOpenAccountTab,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Account Tab")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = tokenInput.trim().isNotEmpty() && !isConnecting,
+                onClick = { onConnectAndBuild(tokenInput) },
+                modifier = Modifier.testTag("quick_connect_build_button")
+            ) {
+                if (isConnecting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Text("Connect & Build APK")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 @Composable

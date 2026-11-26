@@ -161,6 +161,7 @@ class SettingsDataStore(private val context: Context) {
             put("zipEntryCount", c.zipEntryCount)
             put("zipIsNodeProject", c.zipIsNodeProject)
             put("zipIsNativeAndroid", c.zipIsNativeAndroid)
+            put("zipHasPrebuiltApk", c.zipHasPrebuiltApk)
             put("accentHex", c.accentHex)
             put("orientation", c.orientation.name)
             put("jsEnabled", c.jsEnabled)
@@ -213,6 +214,7 @@ class SettingsDataStore(private val context: Context) {
                 zipEntryCount = obj.optInt("zipEntryCount", 0),
                 zipIsNodeProject = obj.optBoolean("zipIsNodeProject", false),
                 zipIsNativeAndroid = obj.optBoolean("zipIsNativeAndroid", false),
+                zipHasPrebuiltApk = obj.optBoolean("zipHasPrebuiltApk", false),
                 accentHex = obj.optString("accentHex", "#00D084"),
                 orientation = runCatching { ScreenOrientationMode.valueOf(obj.optString("orientation")) }.getOrDefault(ScreenOrientationMode.AUTO),
                 jsEnabled = obj.optBoolean("jsEnabled", true),

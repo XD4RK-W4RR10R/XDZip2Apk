@@ -364,6 +364,7 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
                         zipEntryCount = analysis.entryCount,
                         zipIsNodeProject = analysis.isNodeProject,
                         zipIsNativeAndroid = analysis.isNativeAndroid,
+                        zipHasPrebuiltApk = analysis.hasPrebuiltApk,
                         appName = resolvedName,
                         packageName = resolvedPkg,
                         iconUriString = analysis.detectedIconUriString ?: current.iconUriString,
@@ -377,6 +378,7 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
 
                 val autoFeatures = buildList {
                     if (analysis.isNativeAndroid) add("Native Android Gradle")
+                    if (analysis.hasPrebuiltApk) add("Pre-built APK")
                     if (analysis.detectedAppName != null) add("Name")
                     if (analysis.detectedPackageName != null) add("Package ID")
                     if (analysis.detectedIconUriString != null) add("Icon")
@@ -510,6 +512,40 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
                     }
                 }
             _isConnectingGitHub.value = false
+        }
+    }
+
+    fun connectGitHubAndStartBuild(token: String) {
+        val clean = token.trim()
+        if (clean.isEmpty()) {
+            _githubError.value = "Please enter a GitHub Personal Access Token"
+            return
+        }
+        viewModelScope.launch {
+            _isConnectingGitHub.value = true
+            _githubError.value = null
+            repository.validateAndFetchUser(clean)
+                .onSuccess { user ->
+                    _githubToken.value = clean
+                    _githubUser.value = user
+                    repository.saveGithubToken(clean)
+                    repository.saveCachedGithubUser(user)
+                    repository.fetchUserRepos(clean).onSuccess { repos ->
+                        _userRepos.value = repos
+                        if (_activeRepo.value.isBlank() && repos.isNotEmpty()) {
+                            selectActiveRepo(repos.first().fullName)
+                        }
+                    }
+                    _isConnectingGitHub.value = false
+                    _uiMessages.emit("Connected as @${user.login}. Starting Cloud Build...")
+                    startGitHubApkBuild()
+                }
+                .onFailure { err ->
+                    _isConnectingGitHub.value = false
+                    val msg = err.localizedMessage ?: "Invalid GitHub token"
+                    _githubError.value = msg
+                    _uiMessages.emit("GitHub auth failed: $msg")
+                }
         }
     }
 

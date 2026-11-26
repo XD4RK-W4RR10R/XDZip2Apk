@@ -64,25 +64,23 @@ jobs:
 
       - name: Build Release APK
         run: |
-          gradle :app:assembleRelease --no-parallel --max-workers=2 --no-configuration-cache -Dkotlin.compiler.execution.strategy=daemon -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Djava.awt.headless=true -Dfile.encoding=UTF-8"
-          gradle --stop || true
+          gradle :app:assembleRelease --no-daemon --no-parallel --max-workers=2 --no-configuration-cache -Dkotlin.compiler.execution.strategy=in-process -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Djava.awt.headless=true -Dfile.encoding=UTF-8"
 
       - name: Build Debug APK
         run: |
-          gradle :app:assembleDebug --no-parallel --max-workers=2 --no-configuration-cache -Dkotlin.compiler.execution.strategy=daemon -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Djava.awt.headless=true -Dfile.encoding=UTF-8"
-          gradle --stop || true
+          gradle :app:assembleDebug --no-daemon --no-parallel --max-workers=2 --no-configuration-cache -Dkotlin.compiler.execution.strategy=in-process -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Djava.awt.headless=true -Dfile.encoding=UTF-8"
 
       - name: Collect APKs
         run: |
           mkdir -p apk-output
-          cp app/build/outputs/apk/release/*.apk apk-output/APK-Forge-release.apk
-          cp app/build/outputs/apk/debug/*.apk apk-output/APK-Forge-debug.apk
+          cp app/build/outputs/apk/release/*.apk apk-output/XD-AI-Studio-release.apk
+          cp app/build/outputs/apk/debug/*.apk apk-output/XD-AI-Studio-debug.apk
           ls -lh apk-output/
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v6
         with:
-          name: apk-forge-apks
+          name: xd-ai-studio-apks
           path: apk-output/*.apk
 
       - name: Publish GitHub Release
@@ -100,5 +98,5 @@ jobs:
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" apk-output/*.apk --clobber
           else
-            gh release create "$TAG_NAME" apk-output/*.apk --title "APK Forge $TAG_NAME" --notes "Automated APK build from GitHub Actions" --target "${{ github.sha }}"
+            gh release create "$TAG_NAME" apk-output/*.apk --title "XD AI Studio $TAG_NAME" --notes "Automated APK build from GitHub Actions" --target "${{ github.sha }}" --latest
           fi

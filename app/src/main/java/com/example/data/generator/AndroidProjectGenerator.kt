@@ -122,10 +122,16 @@ object AndroidProjectGenerator {
 
         // If user uploaded a Native Android Gradle ZIP, preserve its native Kotlin/Java/Compose tree directly
         if (config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNativeAndroid) {
-            val nativeEntries = extractZipEntries(context, config.zipFileUriString, targetPrefix = "")
+            val rawNativeEntries = extractZipEntries(context, config.zipFileUriString, targetPrefix = "")
                 .filterNot { it.path.equals(".github/workflows/apkforge-release.yml", ignoreCase = true) }
-            if (nativeEntries.isNotEmpty()) {
-                files += nativeEntries
+            if (rawNativeEntries.isNotEmpty()) {
+                val detectedGradle = detectNativeGradleVersion(rawNativeEntries)
+                files.clear()
+                files += GeneratedFile(
+                    path = ".github/workflows/apkforge-release.yml",
+                    bytes = buildWorkflowYaml(config, detectedGradle).toByteArray(Charsets.UTF_8)
+                )
+                files += syncNativeStringsAppName(rawNativeEntries, config.appName)
                 if (config.signingMode == SigningMode.CUSTOM_KEYSTORE && config.keystoreUriString.isNotBlank()) {
                     loadRawUriBytes(context, config.keystoreUriString)?.let { ksBytes ->
                         files += GeneratedFile(
@@ -321,11 +327,12 @@ object AndroidProjectGenerator {
         }
     }
 
-    fun buildWorkflowYaml(config: AppBuildConfig): String {
+    fun buildWorkflowYaml(config: AppBuildConfig, detectedGradleVersion: String? = null): String {
         val isNativeZip = config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNativeAndroid
         val alias = config.keystoreAlias.ifBlank { "apkforge" }
         val storePass = config.keystoreStorePass.ifBlank { "android" }
         val keyPass = config.keystoreKeyPass.ifBlank { "android" }
+        val gradleVersion = detectedGradleVersion ?: if (isNativeZip) "9.3.1" else "8.10.2"
 
         val gradleTasks = when (config.buildTarget) {
             BuildTarget.RELEASE_APK -> "assembleRelease"
@@ -361,6 +368,32 @@ object AndroidProjectGenerator {
             """.trimEnd()
         } else ""
 
+        val sdkToolsStep = if (isNativeZip) {
+            """
+                  - name: Install Android SDK 36.1 & Build Tools
+                    run: |
+                      SDK_DIR="${'$'}{ANDROID_HOME:-${'$'}ANDROID_SDK_ROOT}"
+                      { yes || true; } | "${'$'}SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+                      "${'$'}SDK_DIR/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36.1" "platforms;android-35" "build-tools;36.0.0" "platform-tools"
+            """.trimEnd()
+        } else ""
+
+        val nativeExtraKeystoreInit = if (isNativeZip) {
+            """
+                      if [ -f debug.keystore.base64 ]; then
+                        base64 -d debug.keystore.base64 > debug.keystore
+                      elif [ ! -f debug.keystore ]; then
+                        keytool -genkeypair -noprompt -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+                      fi
+                      if [ ! -f my-upload-key.jks ]; then
+                        keytool -genkeypair -noprompt -keystore my-upload-key.jks -storepass "$storePass" -alias upload -keypass "$keyPass" -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=XDAIStudio, OU=Mobile, O=XDAIStudio, C=US"
+                      fi
+                      echo "KEYSTORE_PATH=${'$'}GITHUB_WORKSPACE/my-upload-key.jks" >> "${'$'}GITHUB_ENV"
+                      echo "STORE_PASSWORD=$storePass" >> "${'$'}GITHUB_ENV"
+                      echo "KEY_PASSWORD=$keyPass" >> "${'$'}GITHUB_ENV"
+            """.trimEnd()
+        } else ""
+
         val signingStep = when (config.signingMode) {
             SigningMode.GITHUB_SECRETS -> """
                   - name: Decode Signing Keystore from GitHub Secrets
@@ -368,6 +401,7 @@ object AndroidProjectGenerator {
                       mkdir -p app
                       if [ -n "${'$'}{{ secrets.KEYSTORE_BASE64 }}" ]; then
                         echo "${'$'}{{ secrets.KEYSTORE_BASE64 }}" | base64 -d > app/release-keystore.jks
+                        cp app/release-keystore.jks my-upload-key.jks
                       elif [ ! -f app/release-keystore.jks ]; then
                         keytool -genkeypair -v \
                           -keystore app/release-keystore.jks \
@@ -377,12 +411,15 @@ object AndroidProjectGenerator {
                           -keypass "$keyPass" \
                           -dname "CN=XDAIStudio, OU=Mobile, O=XDAIStudio, L=Cloud, ST=Cloud, C=US"
                       fi
+            ${if (nativeExtraKeystoreInit.isNotEmpty()) "\n$nativeExtraKeystoreInit" else ""}
             """.trimEnd()
             SigningMode.CUSTOM_KEYSTORE -> """
                   - name: Verify Custom Release Keystore
                     run: |
                       mkdir -p app
-                      if [ ! -f app/release-keystore.jks ]; then
+                      if [ -f app/release-keystore.jks ] && [ ! -f my-upload-key.jks ]; then
+                        cp app/release-keystore.jks my-upload-key.jks
+                      elif [ ! -f app/release-keystore.jks ]; then
                         echo "Custom keystore not found, generating fallback keystore"
                         keytool -genkeypair -v \
                           -keystore app/release-keystore.jks \
@@ -392,6 +429,7 @@ object AndroidProjectGenerator {
                           -keypass "$keyPass" \
                           -dname "CN=XDAIStudio, OU=Mobile, O=XDAIStudio, L=Cloud, ST=Cloud, C=US"
                       fi
+            ${if (nativeExtraKeystoreInit.isNotEmpty()) "\n$nativeExtraKeystoreInit" else ""}
             """.trimEnd()
             SigningMode.AUTO_KEYSTORE -> """
                   - name: Prepare Release Keystore
@@ -406,6 +444,7 @@ object AndroidProjectGenerator {
                           -keypass "$keyPass" \
                           -dname "CN=XDAIStudio, OU=Mobile, O=XDAIStudio, L=Cloud, ST=Cloud, C=US"
                       fi
+            ${if (nativeExtraKeystoreInit.isNotEmpty()) "\n$nativeExtraKeystoreInit" else ""}
             """.trimEnd()
         }
 
@@ -419,14 +458,14 @@ object AndroidProjectGenerator {
                       K_PASS="${'$'}{KEY_PASSWORD:-$keyPass}"
                       if [ -f ./gradlew ]; then
                         ./gradlew $gradleTasks --no-daemon --no-parallel --max-workers=2 --no-configuration-cache \
-                          -Dkotlin.compiler.execution.strategy=daemon -Djava.awt.headless=true \
+                          -Dkotlin.compiler.execution.strategy=in-process -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Djava.awt.headless=true -Dfile.encoding=UTF-8" \
                           -Pandroid.injected.signing.store.file="${'$'}KS_PATH" \
                           -Pandroid.injected.signing.store.password="${'$'}KS_PASS" \
                           -Pandroid.injected.signing.key.alias="${'$'}KS_ALIAS" \
                           -Pandroid.injected.signing.key.password="${'$'}K_PASS"
                       else
                         gradle $gradleTasks --no-daemon --no-parallel --max-workers=2 --no-configuration-cache \
-                          -Dkotlin.compiler.execution.strategy=daemon -Djava.awt.headless=true \
+                          -Dkotlin.compiler.execution.strategy=in-process -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Djava.awt.headless=true -Dfile.encoding=UTF-8" \
                           -Pandroid.injected.signing.store.file="${'$'}KS_PATH" \
                           -Pandroid.injected.signing.store.password="${'$'}KS_PASS" \
                           -Pandroid.injected.signing.key.alias="${'$'}KS_ALIAS" \
@@ -494,11 +533,11 @@ object AndroidProjectGenerator {
 
                   - name: Set up Android SDK
                     uses: android-actions/setup-android@v3
-
+            ${if (sdkToolsStep.isNotEmpty()) "\n$sdkToolsStep\n" else ""}
                   - name: Set up Gradle
                     uses: gradle/actions/setup-gradle@v6
                     with:
-                      gradle-version: '8.10.2'
+                      gradle-version: '$gradleVersion'
 
             $signingStep
 
@@ -520,6 +559,46 @@ object AndroidProjectGenerator {
                       files: |
                         release-dist/*
         """.trimIndent()
+    }
+
+    private fun detectNativeGradleVersion(entries: List<GeneratedFile>): String {
+        val wrapperProps = entries.firstOrNull {
+            it.path.equals("gradle/wrapper/gradle-wrapper.properties", ignoreCase = true)
+        }?.bytes?.toString(Charsets.UTF_8)
+        if (wrapperProps != null) {
+            val m = Regex("""gradle-(\d+\.\d+(?:\.\d+)?)-(?:bin|all)\.zip""").find(wrapperProps)
+            val ver = m?.groupValues?.getOrNull(1)
+            if (!ver.isNullOrBlank()) return ver
+        }
+        val libsToml = entries.firstOrNull {
+            it.path.equals("gradle/libs.versions.toml", ignoreCase = true)
+        }?.bytes?.toString(Charsets.UTF_8)
+        if (libsToml != null && Regex("""agp\s*=\s*["']9\.""").containsMatchIn(libsToml)) {
+            return "9.3.1"
+        }
+        val rootBuild = entries.firstOrNull {
+            it.path.equals("build.gradle.kts", ignoreCase = true) || it.path.equals("build.gradle", ignoreCase = true)
+        }?.bytes?.toString(Charsets.UTF_8)
+        if (rootBuild != null && Regex("""com\.android\.application["')]\s*version\s*["']9\.""").containsMatchIn(rootBuild)) {
+            return "9.3.1"
+        }
+        return "8.10.2"
+    }
+
+    private fun syncNativeStringsAppName(entries: List<GeneratedFile>, appName: String): List<GeneratedFile> {
+        val cleanName = appName.trim()
+        if (cleanName.isBlank()) return entries
+        return entries.map { file ->
+            if (file.path.equals("app/src/main/res/values/strings.xml", ignoreCase = true)) {
+                val xml = file.bytes.toString(Charsets.UTF_8)
+                val updated = xml.replace(
+                    Regex("""(<string\s+name\s*=\s*["']app_name["'][^>]*>)([^<]*)(</string>)""")
+                ) { m -> "${m.groupValues[1]}${escapeXml(cleanName)}${m.groupValues[3]}" }
+                file.copy(bytes = updated.toByteArray(Charsets.UTF_8))
+            } else {
+                file
+            }
+        }
     }
 
     private fun buildAppGradle(pkg: String, config: AppBuildConfig): String {

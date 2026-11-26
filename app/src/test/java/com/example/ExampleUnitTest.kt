@@ -47,8 +47,11 @@ class ExampleUnitTest {
         val yaml = AndroidProjectGenerator.buildWorkflowYaml(config)
         assertTrue(yaml.contains("actions/checkout@v5"))
         assertTrue(yaml.contains("gradle/actions/setup-gradle@v6"))
+        assertTrue(yaml.contains("platforms;android-36.1"))
+        assertTrue(yaml.contains("my-upload-key.jks"))
+        assertTrue(yaml.contains("debug.keystore"))
         assertTrue(yaml.contains("-Pandroid.injected.signing.store.file="))
-        assertTrue(yaml.contains("Dkotlin.compiler.execution.strategy=daemon"))
+        assertTrue(yaml.contains("Dkotlin.compiler.execution.strategy=in-process"))
         assertTrue(yaml.contains("softprops/action-gh-release@v2"))
     }
 

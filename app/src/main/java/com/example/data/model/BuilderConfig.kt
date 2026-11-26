@@ -38,6 +38,7 @@ data class AppBuildConfig(
     val zipEntryCount: Int = 0,
     val zipIsNodeProject: Boolean = false,
     val zipIsNativeAndroid: Boolean = false,
+    val zipHasPrebuiltApk: Boolean = false,
     val accentHex: String = "#00D084",
     val orientation: ScreenOrientationMode = ScreenOrientationMode.AUTO,
     val jsEnabled: Boolean = true,

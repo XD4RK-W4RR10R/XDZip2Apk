@@ -28,6 +28,7 @@ data class ImportedZipAnalysis(
     val entryCount: Int,
     val isNodeProject: Boolean,
     val isNativeAndroid: Boolean = false,
+    val hasPrebuiltApk: Boolean = false,
     val detectedAppName: String?,
     val detectedPackageName: String? = null,
     val detectedIconUriString: String?,
@@ -110,9 +111,13 @@ object WebBundlePreparer {
         }
         val hasAnyIndexHtml = entries.keys.any { it.endsWith("index.html", ignoreCase = true) }
 
+        val hasPrebuiltApk = entries.entries.any { (path, bytes) ->
+            path.endsWith(".apk", ignoreCase = true) && bytes.size > 10_000
+        }
         val isNode = !isNativeAndroid && (hasPackageJson || hasTsxOrTs) && !hasRootDistIndex
         val note = when {
             isNativeAndroid -> "Native Android Gradle Project (Kotlin/Compose Cloud Build Ready)"
+            hasPrebuiltApk -> "Pre-built APK Archive (Instant On-Device Auto-Sign Ready)"
             hasRootDistIndex -> "Pre-built dist/ bundle (Instant & Offline Ready)"
             isNode -> "AI Studio / Vite React project (Live Runtime + Cloud Build Ready)"
             hasAnyIndexHtml -> "Static HTML/JS/CSS bundle"
@@ -130,6 +135,7 @@ object WebBundlePreparer {
             entryCount = entries.size,
             isNodeProject = isNode,
             isNativeAndroid = isNativeAndroid,
+            hasPrebuiltApk = hasPrebuiltApk,
             detectedAppName = detectedName,
             detectedPackageName = detectedPkg,
             detectedIconUriString = detectedIconUri,
