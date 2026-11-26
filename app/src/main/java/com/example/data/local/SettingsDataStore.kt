@@ -37,6 +37,8 @@ class SettingsDataStore(private val context: Context) {
         val LOCAL_PKG_PREFIX = stringPreferencesKey("local_pkg_prefix")
         val ACTIVE_DRAFT_JSON = stringPreferencesKey("active_draft_json")
         val IS_DARK_THEME = booleanPreferencesKey("is_dark_theme")
+        val CUSTOM_BUILD_SERVER_URL = stringPreferencesKey("custom_build_server_url")
+        val CUSTOM_BUILD_SERVER_KEY = stringPreferencesKey("custom_build_server_key")
     }
 
     val githubToken: Flow<String> = context.dataStore.data.map { prefs ->
@@ -53,6 +55,14 @@ class SettingsDataStore(private val context: Context) {
 
     val isDarkTheme: Flow<Boolean> = context.dataStore.data.map { prefs ->
         prefs[Keys.IS_DARK_THEME] ?: true
+    }
+
+    val customBuildServerUrl: Flow<String> = context.dataStore.data.map { prefs ->
+        prefs[Keys.CUSTOM_BUILD_SERVER_URL].orEmpty()
+    }
+
+    val customBuildServerKey: Flow<String> = context.dataStore.data.map { prefs ->
+        prefs[Keys.CUSTOM_BUILD_SERVER_KEY].orEmpty()
     }
 
     val cachedGithubUser: Flow<GitHubUser?> = context.dataStore.data.map { prefs ->
@@ -124,6 +134,13 @@ class SettingsDataStore(private val context: Context) {
     suspend fun saveThemeDark(dark: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[Keys.IS_DARK_THEME] = dark
+        }
+    }
+
+    suspend fun saveCustomBuildServer(url: String, apiKey: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_BUILD_SERVER_URL] = url.trim().trimEnd('/')
+            prefs[Keys.CUSTOM_BUILD_SERVER_KEY] = apiKey.trim()
         }
     }
 

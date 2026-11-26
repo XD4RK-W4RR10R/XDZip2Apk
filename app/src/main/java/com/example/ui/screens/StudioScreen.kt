@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderZip
@@ -96,6 +97,7 @@ import com.example.data.model.ScreenOrientationMode
 import com.example.data.model.SigningMode
 import com.example.data.model.SourceType
 import com.example.ui.components.ForgeSectionCard
+import com.example.ui.components.RemoteCloudBuilderDialog
 import com.example.ui.components.WebPreviewDialog
 import com.example.ui.components.WorkflowYamlDialog
 import com.example.ui.theme.ForgeEmerald
@@ -120,11 +122,16 @@ fun StudioScreen(
     val isNativeProject = config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNativeAndroid
     val isConnectingGitHub by viewModel.isConnectingGitHub.collectAsStateWithLifecycle()
     val githubError by viewModel.githubError.collectAsStateWithLifecycle()
+    val customBuildServerUrl by viewModel.customBuildServerUrl.collectAsStateWithLifecycle()
+    val customBuildServerKey by viewModel.customBuildServerKey.collectAsStateWithLifecycle()
+    val isCompilingCustomServer by viewModel.isCompilingCustomServer.collectAsStateWithLifecycle()
+    val customServerStatus by viewModel.customServerStatus.collectAsStateWithLifecycle()
 
     var showPreview by remember { mutableStateOf(false) }
     var showYaml by remember { mutableStateOf(false) }
     var showQuickConnectDialog by remember { mutableStateOf(false) }
     var showNativeInstantDialog by remember { mutableStateOf(false) }
+    var showRemoteCloudBuilder by remember { mutableStateOf(false) }
     var showSplashSettings by remember { mutableStateOf(false) }
     var showAdvancedWebView by remember { mutableStateOf(false) }
     var showPermissionOverrides by remember { mutableStateOf(false) }
@@ -182,6 +189,14 @@ fun StudioScreen(
     ) { uri ->
         if (uri != null) {
             viewModel.exportProjectZip(uri)
+        }
+    }
+
+    val exportServerKitLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportRemoteBuildServerKit(uri)
         }
     }
 
@@ -1201,19 +1216,23 @@ fun StudioScreen(
                 Button(
                     onClick = {
                         if (isNativeProject && !config.zipHasPrebuiltApk) {
-                            showNativeInstantDialog = true
+                            if (customBuildServerUrl.isNotBlank()) {
+                                viewModel.compileOnCustomBuildServer()
+                            } else {
+                                showNativeInstantDialog = true
+                            }
                         } else {
                             viewModel.buildInstantApk()
                         }
                     },
-                    enabled = !isBuildingInstantApk,
+                    enabled = !isBuildingInstantApk && !isCompilingCustomServer,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isNativeProject && !config.zipHasPrebuiltApk) {
+                        containerColor = if (isNativeProject && !config.zipHasPrebuiltApk && customBuildServerUrl.isBlank()) {
                             MaterialTheme.colorScheme.secondary
                         } else {
                             MaterialTheme.colorScheme.primary
                         },
-                        contentColor = if (isNativeProject && !config.zipHasPrebuiltApk) {
+                        contentColor = if (isNativeProject && !config.zipHasPrebuiltApk && customBuildServerUrl.isBlank()) {
                             MaterialTheme.colorScheme.onSecondary
                         } else {
                             MaterialTheme.colorScheme.onPrimary
@@ -1225,25 +1244,53 @@ fun StudioScreen(
                         .height(54.dp)
                         .testTag("build_instant_apk_button")
                 ) {
-                    if (isBuildingInstantApk) {
+                    if (isBuildingInstantApk || isCompilingCustomServer) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(20.dp),
                             strokeWidth = 2.dp,
                             color = MaterialTheme.colorScheme.onPrimary
                         )
                         Spacer(modifier = Modifier.width(10.dp))
-                        Text("Generating Signed APK...", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            text = if (isCompilingCustomServer) {
+                                customServerStatus.ifBlank { "Compiling on Linux Server..." }
+                            } else {
+                                "Generating Signed APK..."
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     } else {
                         Icon(Icons.Rounded.Android, contentDescription = null)
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = if (isNativeProject && config.zipHasPrebuiltApk) {
-                                "Instant Auto-Sign Prebuilt APK (No GitHub)"
-                            } else {
-                                "Generate Instant APK (No GitHub)"
+                            text = when {
+                                isNativeProject && config.zipHasPrebuiltApk ->
+                                    "Instant Auto-Sign Prebuilt APK (No GitHub)"
+                                isNativeProject && customBuildServerUrl.isNotBlank() ->
+                                    "Build Native APK on Linux Server (No GitHub)"
+                                else ->
+                                    "Generate Instant APK (No GitHub)"
                             },
                             style = MaterialTheme.typography.labelLarge
                         )
+                    }
+                }
+
+                if (isNativeProject) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = { showRemoteCloudBuilder = true },
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("open_remote_cloud_builder_button")
+                    ) {
+                        Icon(Icons.Rounded.Dns, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Remote Cloud Compiler (apkbuilder / Linux Server)")
                     }
                 }
 
@@ -1365,6 +1412,10 @@ fun StudioScreen(
         NativeSourceInstantGuideDialog(
             zipFileName = config.zipFileName.ifBlank { "project.zip" },
             isGitHubConnected = githubUser != null,
+            onOpenRemoteCloudBuilder = {
+                showNativeInstantDialog = false
+                showRemoteCloudBuilder = true
+            },
             onBuildViaCloud = {
                 showNativeInstantDialog = false
                 if (githubUser == null) {
@@ -1380,29 +1431,58 @@ fun StudioScreen(
             onDismiss = { showNativeInstantDialog = false }
         )
     }
+
+    if (showRemoteCloudBuilder) {
+        RemoteCloudBuilderDialog(
+            config = config,
+            savedServerUrl = customBuildServerUrl,
+            savedServerKey = customBuildServerKey,
+            isCompilingCustomServer = isCompilingCustomServer,
+            customServerStatus = customServerStatus,
+            onSaveCustomServer = { url, key -> viewModel.saveCustomBuildServer(url, key) },
+            onTestCustomServer = { url, key -> viewModel.testCustomBuildServer(url, key) },
+            onCompileOnCustomServer = { url, key -> viewModel.compileOnCustomBuildServer(url, key) },
+            onExportServerKit = { exportServerKitLauncher.launch("xdai-linux-build-server.zip") },
+            onCaptureCloudWebApk = { url, cookies, ua, name ->
+                viewModel.captureRemoteWebApkDownload(url, cookies, ua, name)
+            },
+            onDismiss = { showRemoteCloudBuilder = false }
+        )
+    }
 }
 
 @Composable
 private fun NativeSourceInstantGuideDialog(
     zipFileName: String,
     isGitHubConnected: Boolean,
+    onOpenRemoteCloudBuilder: () -> Unit,
     onBuildViaCloud: () -> Unit,
     onExportGradleZip: () -> Unit,
     onDismiss: () -> Unit
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Native Kotlin Source Detected") },
+        title = { Text("Compile Native Kotlin Source") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "$zipFileName is a raw Kotlin/Jetpack Compose Gradle source archive without a pre-built .apk.",
+                    text = "$zipFileName is a Kotlin/Jetpack Compose Gradle project. Choose how you want to compile it into a signed APK:",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
+                Button(
+                    onClick = onOpenRemoteCloudBuilder,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("native_dialog_remote_cloud_btn")
+                ) {
+                    Icon(Icons.Rounded.Dns, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Remote Cloud Compiler (No GitHub)")
+                }
                 Text(
-                    text = "• Offline Instant APK (No GitHub): Compiles Web URLs, HTML, Google AI Studio React/Vite ZIPs, or archives containing a pre-built .apk directly on your phone.\n• Raw Kotlin + Android SDK 36.1 Source: Websites like apkbuilder compile Gradle on a remote Linux server. Tap below to compile your native APK/AAB automatically on GitHub Cloud or export the ready Gradle ZIP.",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "Opens apkbuilder.poodtv.com with $zipFileName auto-attached (and captures your built APK into Builds) or connects to your own Linux Docker Build Server.",
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedButton(
@@ -1422,7 +1502,7 @@ private fun NativeSourceInstantGuideDialog(
             ) {
                 Icon(Icons.Rounded.RocketLaunch, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(if (isGitHubConnected) "Build Native APK" else "Connect GitHub & Build")
+                Text(if (isGitHubConnected) "Build on GitHub" else "Connect GitHub")
             }
         },
         dismissButton = {

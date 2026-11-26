@@ -31,6 +31,7 @@ import com.example.data.model.UpdateRefRequest
 import com.example.data.model.WorkflowJob
 import com.example.data.model.WorkflowRun
 import com.example.data.remote.GitHubClientProvider
+import com.example.data.remote.RemoteBuildServerClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -60,6 +61,8 @@ class ApkForgeRepository(
     val localAccountProfile: Flow<LocalAccountProfile> = settingsStore.localAccountProfile
     val activeDraftConfig: Flow<AppBuildConfig?> = settingsStore.activeDraftConfig
     val isDarkTheme: Flow<Boolean> = settingsStore.isDarkTheme
+    val customBuildServerUrl: Flow<String> = settingsStore.customBuildServerUrl
+    val customBuildServerKey: Flow<String> = settingsStore.customBuildServerKey
 
     suspend fun saveProject(config: AppBuildConfig): Long {
         return projectDao.upsertProject(ProjectEntity.fromDomain(config))
@@ -163,6 +166,8 @@ class ApkForgeRepository(
     suspend fun saveLocalAccountProfile(profile: LocalAccountProfile) = settingsStore.saveLocalAccountProfile(profile)
     suspend fun saveActiveDraft(config: AppBuildConfig) = settingsStore.saveActiveDraft(config)
     suspend fun saveThemeDark(dark: Boolean) = settingsStore.saveThemeDark(dark)
+    suspend fun saveCustomBuildServer(url: String, apiKey: String) =
+        settingsStore.saveCustomBuildServer(url, apiKey)
 
     suspend fun buildInstantApkOnDevice(config: AppBuildConfig): Result<LocalApkBuildResult> =
         withContext(Dispatchers.IO) {
@@ -170,6 +175,86 @@ class ApkForgeRepository(
                 OnDeviceApkBuilder.buildInstantApk(context, config)
             }
         }
+
+    suspend fun testRemoteBuildServer(url: String, apiKey: String): Result<String> =
+        RemoteBuildServerClient.checkServerHealth(url, apiKey)
+
+    suspend fun compileOnRemoteBuildServer(
+        url: String,
+        apiKey: String,
+        config: AppBuildConfig,
+        onStatus: (String) -> Unit
+    ): Result<LocalApkBuildResult> =
+        RemoteBuildServerClient.compileProjectOnRemoteServer(context, url, apiKey, config, onStatus)
+
+    suspend fun captureRemoteWebApk(
+        downloadUrl: String,
+        cookieHeader: String?,
+        userAgent: String?,
+        suggestedFileName: String,
+        config: AppBuildConfig
+    ): Result<LocalApkBuildResult> =
+        RemoteBuildServerClient.downloadRemoteWebApkWithCookies(
+            context = context,
+            downloadUrl = downloadUrl,
+            cookieHeader = cookieHeader,
+            userAgent = userAgent,
+            suggestedFileName = suggestedFileName,
+            config = config
+        )
+
+    suspend fun recordRemoteCloudApkSuccess(config: AppBuildConfig, result: LocalApkBuildResult): Long {
+        val sourceLabel = when (config.sourceType) {
+            SourceType.WEB_URL -> config.websiteUrl.ifBlank { "Web URL" }
+            SourceType.HTML_CODE -> "HTML Bundle"
+            SourceType.PROJECT_ZIP -> config.zipFileName.ifBlank { "Project ZIP" }
+        }
+        return buildRecordDao.insertBuild(
+            BuildRecordEntity(
+                projectId = config.id,
+                appName = config.appName.ifBlank { "XD AI App" },
+                packageName = result.packageName,
+                versionName = config.versionName.ifBlank { "1.0.0" },
+                versionCode = config.versionCode,
+                sourceTypeName = config.sourceType.name,
+                sourceLabel = sourceLabel,
+                buildMode = "REMOTE_CLOUD",
+                status = "SUCCESS",
+                apkFileName = result.fileName,
+                localApkPath = result.localApkPath,
+                savedLocationLabel = result.savedLocationLabel,
+                fileSizeBytes = result.fileSizeBytes,
+                iconUriString = config.iconUriString,
+                permissionsSummary = config.activePermissionLabels.joinToString(", "),
+                configJson = SettingsDataStore.encodeConfigJson(config)
+            )
+        )
+    }
+
+    suspend fun recordRemoteCloudApkFailure(config: AppBuildConfig, errorMsg: String): Long {
+        val sourceLabel = when (config.sourceType) {
+            SourceType.WEB_URL -> config.websiteUrl.ifBlank { "Web URL" }
+            SourceType.HTML_CODE -> "HTML Bundle"
+            SourceType.PROJECT_ZIP -> config.zipFileName.ifBlank { "Project ZIP" }
+        }
+        return buildRecordDao.insertBuild(
+            BuildRecordEntity(
+                projectId = config.id,
+                appName = config.appName.ifBlank { "XD AI App" },
+                packageName = config.packageName,
+                versionName = config.versionName,
+                versionCode = config.versionCode,
+                sourceTypeName = config.sourceType.name,
+                sourceLabel = sourceLabel,
+                buildMode = "REMOTE_CLOUD",
+                status = "FAILED",
+                iconUriString = config.iconUriString,
+                permissionsSummary = config.activePermissionLabels.joinToString(", "),
+                errorMessage = errorMsg,
+                configJson = SettingsDataStore.encodeConfigJson(config)
+            )
+        )
+    }
 
     suspend fun validateAndFetchUser(token: String): Result<GitHubUser> = withContext(Dispatchers.IO) {
         runCatching {

@@ -515,7 +515,11 @@ private fun BuildRecordCard(
                     color = MaterialTheme.colorScheme.surfaceVariant
                 ) {
                     Text(
-                        text = if (record.buildMode == "INSTANT_LOCAL") "Instant APK" else "GitHub Cloud",
+                        text = when (record.buildMode) {
+                            "INSTANT_LOCAL" -> "Instant APK"
+                            "REMOTE_CLOUD" -> "Cloud Server"
+                            else -> "GitHub Cloud"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )

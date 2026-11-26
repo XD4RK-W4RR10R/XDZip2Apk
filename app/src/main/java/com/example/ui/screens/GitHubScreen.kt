@@ -2,6 +2,8 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,6 +28,9 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
@@ -63,6 +68,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.data.local.LocalAccountProfile
 import com.example.data.model.GitHubRepo
@@ -88,12 +94,26 @@ fun GitHubScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val savedServerUrl by viewModel.customBuildServerUrl.collectAsStateWithLifecycle()
+    val savedServerKey by viewModel.customBuildServerKey.collectAsStateWithLifecycle()
+    val customServerStatus by viewModel.customServerStatus.collectAsStateWithLifecycle()
+
     var profileName by remember(localProfile.displayName) { mutableStateOf(localProfile.displayName) }
     var profileEmail by remember(localProfile.email) { mutableStateOf(localProfile.email) }
     var pkgPrefix by remember(localProfile.defaultPackagePrefix) { mutableStateOf(localProfile.defaultPackagePrefix) }
+    var serverUrlInput by remember(savedServerUrl) { mutableStateOf(savedServerUrl) }
+    var serverKeyInput by remember(savedServerKey) { mutableStateOf(savedServerKey) }
     var tokenInput by remember(token) { mutableStateOf(token) }
     var showToken by remember { mutableStateOf(false) }
     var showCreateRepoDialog by remember { mutableStateOf(false) }
+
+    val exportServerKitLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportRemoteBuildServerKit(uri)
+        }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -185,6 +205,85 @@ fun GitHubScreen(
                     Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Save Account on Phone")
+                }
+            }
+        }
+
+        // Custom Linux Build Server Card (No GitHub Needed)
+        item {
+            ForgeSectionCard(
+                title = "Remote Linux Build Server (No GitHub)",
+                subtitle = "Optional — connect your own Docker/Ubuntu Android SDK 36.1 compiler API"
+            ) {
+                OutlinedTextField(
+                    value = serverUrlInput,
+                    onValueChange = { serverUrlInput = it },
+                    label = { Text("Server URL") },
+                    placeholder = { Text("https://your-server.onrender.com") },
+                    leadingIcon = { Icon(Icons.Rounded.Dns, contentDescription = null) },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFamily),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("account_server_url_input")
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = serverKeyInput,
+                    onValueChange = { serverKeyInput = it },
+                    label = { Text("Bearer API Key (Optional)") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("account_server_key_input")
+                )
+                if (customServerStatus.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = customServerStatus,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = JetBrainsMonoFamily,
+                        color = ForgeEmerald
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = { viewModel.saveCustomBuildServer(serverUrlInput, serverKeyInput) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("account_save_server_btn")
+                    ) {
+                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Save URL")
+                    }
+                    OutlinedButton(
+                        onClick = { viewModel.testCustomBuildServer(serverUrlInput, serverKeyInput) },
+                        enabled = serverUrlInput.isNotBlank(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("account_test_server_btn")
+                    ) {
+                        Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Test")
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { exportServerKitLauncher.launch("xdai-linux-build-server.zip") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("account_export_server_kit_btn")
+                ) {
+                    Icon(Icons.Rounded.FolderZip, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Export Self-Hosted Server Kit (.zip)")
                 }
             }
         }

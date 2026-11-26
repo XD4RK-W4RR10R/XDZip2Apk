@@ -592,7 +592,7 @@ object OnDeviceApkBuilder {
         zos.closeEntry()
     }
 
-    private fun saveInternalBuildCopy(context: Context, fileName: String, apkBytes: ByteArray): String {
+    internal fun saveInternalBuildCopy(context: Context, fileName: String, apkBytes: ByteArray): String {
         val dir = File(context.filesDir, "builds")
         dir.mkdirs()
         val outFile = File(dir, fileName)
@@ -600,7 +600,7 @@ object OnDeviceApkBuilder {
         return outFile.absolutePath
     }
 
-    private fun saveApkToDownloads(context: Context, fileName: String, apkBytes: ByteArray): String {
+    internal fun saveApkToDownloads(context: Context, fileName: String, apkBytes: ByteArray): String {
         return runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {

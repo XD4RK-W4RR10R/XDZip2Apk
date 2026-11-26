@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.generator.AndroidProjectGenerator
 import com.example.data.generator.LocalApkBuildResult
+import com.example.data.generator.RemoteBuildServerKit
 import com.example.data.generator.WebBundlePreparer
 import com.example.data.local.AppDatabase
 import com.example.data.local.BuildRecordEntity
@@ -68,6 +69,12 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
     val isDarkTheme: StateFlow<Boolean> = repository.isDarkTheme
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
+    val customBuildServerUrl: StateFlow<String> = repository.customBuildServerUrl
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
+
+    val customBuildServerKey: StateFlow<String> = repository.customBuildServerKey
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
+
     private val _githubToken = MutableStateFlow("")
     val githubToken: StateFlow<String> = _githubToken.asStateFlow()
 
@@ -91,6 +98,12 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
 
     private val _isBuildingInstantApk = MutableStateFlow(false)
     val isBuildingInstantApk: StateFlow<Boolean> = _isBuildingInstantApk.asStateFlow()
+
+    private val _isCompilingCustomServer = MutableStateFlow(false)
+    val isCompilingCustomServer: StateFlow<Boolean> = _isCompilingCustomServer.asStateFlow()
+
+    private val _customServerStatus = MutableStateFlow("")
+    val customServerStatus: StateFlow<String> = _customServerStatus.asStateFlow()
 
     private val _instantApkResult = MutableStateFlow<LocalApkBuildResult?>(null)
     val instantApkResult: StateFlow<LocalApkBuildResult?> = _instantApkResult.asStateFlow()
@@ -474,6 +487,113 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
 
     fun dismissInstantApkResult() {
         _instantApkResult.value = null
+    }
+
+    // --- Remote Linux Build Server & PoodTV Web Compiler Integration (No GitHub) ---
+
+    fun saveCustomBuildServer(url: String, apiKey: String) {
+        viewModelScope.launch {
+            repository.saveCustomBuildServer(url, apiKey)
+            _customServerStatus.value = if (url.isBlank()) "Cleared server URL" else "Saved server configuration"
+            _uiMessages.emit("Build server configuration saved on phone")
+        }
+    }
+
+    fun testCustomBuildServer(url: String, apiKey: String) {
+        viewModelScope.launch {
+            _customServerStatus.value = "Checking server health..."
+            repository.testRemoteBuildServer(url, apiKey)
+                .onSuccess { msg ->
+                    _customServerStatus.value = msg
+                    _uiMessages.emit(msg)
+                }
+                .onFailure { err ->
+                    val msg = err.localizedMessage ?: "Health check failed"
+                    _customServerStatus.value = "Error: $msg"
+                    _uiMessages.emit("Server test failed: $msg")
+                }
+        }
+    }
+
+    fun compileOnCustomBuildServer(serverUrlOverride: String? = null, apiKeyOverride: String? = null) {
+        val url = (serverUrlOverride ?: customBuildServerUrl.value).trim()
+        val key = (apiKeyOverride ?: customBuildServerKey.value).trim()
+        if (url.isBlank()) {
+            viewModelScope.launch { _uiMessages.emit("Enter your Remote Build Server URL first") }
+            return
+        }
+        val currentConfig = _config.value
+        viewModelScope.launch {
+            repository.saveCustomBuildServer(url, key)
+            _isCompilingCustomServer.value = true
+            _customServerStatus.value = "Starting remote Linux build..."
+            val savedId = repository.saveProject(currentConfig)
+            val updatedConfig = currentConfig.copy(id = savedId)
+            _config.value = updatedConfig
+            repository.saveActiveDraft(updatedConfig)
+
+            repository.compileOnRemoteBuildServer(url, key, updatedConfig) { status ->
+                _customServerStatus.value = status
+            }.onSuccess { result ->
+                repository.recordRemoteCloudApkSuccess(updatedConfig, result)
+                pendingSaveApkBytes = result.apkBytes
+                _instantApkResult.value = result
+                _customServerStatus.value = "Compiled ${result.fileName}!"
+                _uiMessages.emit("Cloud Server compiled ${result.fileName}")
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Remote server build failed"
+                repository.recordRemoteCloudApkFailure(updatedConfig, msg)
+                _customServerStatus.value = "Failed: $msg"
+                _uiMessages.emit("Cloud build failed: $msg")
+            }
+            _isCompilingCustomServer.value = false
+        }
+    }
+
+    fun captureRemoteWebApkDownload(
+        downloadUrl: String,
+        cookieHeader: String?,
+        userAgent: String?,
+        suggestedFileName: String
+    ) {
+        val currentConfig = _config.value
+        viewModelScope.launch {
+            _uiMessages.emit("Downloading compiled APK into XD AI Studio...")
+            val savedId = repository.saveProject(currentConfig)
+            val updatedConfig = currentConfig.copy(id = savedId)
+            _config.value = updatedConfig
+            repository.saveActiveDraft(updatedConfig)
+
+            repository.captureRemoteWebApk(
+                downloadUrl = downloadUrl,
+                cookieHeader = cookieHeader,
+                userAgent = userAgent,
+                suggestedFileName = suggestedFileName,
+                config = updatedConfig
+            ).onSuccess { result ->
+                repository.recordRemoteCloudApkSuccess(updatedConfig, result)
+                pendingSaveApkBytes = result.apkBytes
+                _instantApkResult.value = result
+                _uiMessages.emit("Captured ${result.fileName} into Builds!")
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Could not capture APK download"
+                _uiMessages.emit("Download capture failed: $msg")
+            }
+        }
+    }
+
+    fun exportRemoteBuildServerKit(destinationUri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                getApplication<Application>().contentResolver.openOutputStream(destinationUri)?.use { out ->
+                    RemoteBuildServerKit.exportServerKitZip(out)
+                } ?: error("Cannot open output stream")
+            }.onSuccess {
+                _uiMessages.emit("Exported Linux Docker + Node Build Server Kit!")
+            }.onFailure {
+                _uiMessages.emit("Export failed: ${it.localizedMessage}")
+            }
+        }
     }
 
     // --- GitHub Auth & Repos ---

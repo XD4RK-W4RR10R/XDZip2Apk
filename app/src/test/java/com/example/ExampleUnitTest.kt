@@ -82,4 +82,16 @@ class ExampleUnitTest {
         assertFalse(plain.vibrate)
         assertFalse(plain.notifications)
     }
+
+    @Test
+    fun remoteBuildServerKit_generatesCompleteLinuxCompilerBundle() {
+        val files = com.example.data.generator.RemoteBuildServerKit.generateKitFiles()
+        assertTrue(files.containsKey("Dockerfile"))
+        assertTrue(files.containsKey("package.json"))
+        assertTrue(files.containsKey("server.js"))
+        assertTrue(files["Dockerfile"]!!.contains("platforms;android-36.1"))
+        assertTrue(files["Dockerfile"]!!.contains("gradle-9.3.1"))
+        assertTrue(files["server.js"]!!.contains("/api/build"))
+        assertTrue(files["server.js"]!!.contains("-Pksp.incremental=false"))
+    }
 }
