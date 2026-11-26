@@ -1,5 +1,7 @@
 package com.example
 
+import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -43,15 +45,15 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -67,6 +69,7 @@ import com.example.ui.screens.ReleasesScreen
 import com.example.ui.screens.StudioScreen
 import com.example.ui.theme.ApkForgeTheme
 import com.example.ui.viewmodel.ApkForgeViewModel
+import java.io.File
 
 object ForgeRoutes {
     const val STUDIO = "studio"
@@ -95,11 +98,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            var isDarkTheme by remember { mutableStateOf(true) }
+            val vm: ApkForgeViewModel = viewModel()
+            val isDarkTheme by vm.isDarkTheme.collectAsStateWithLifecycle()
             ApkForgeTheme(darkTheme = isDarkTheme) {
                 ApkForgeApp(
                     isDarkTheme = isDarkTheme,
-                    onToggleTheme = { isDarkTheme = !isDarkTheme }
+                    onToggleTheme = { vm.toggleTheme() },
+                    viewModel = vm
                 )
             }
         }
@@ -113,6 +118,7 @@ fun ApkForgeApp(
     onToggleTheme: () -> Unit,
     viewModel: ApkForgeViewModel = viewModel()
 ) {
+    val context = LocalContext.current
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: ForgeRoutes.STUDIO
@@ -121,6 +127,8 @@ fun ApkForgeApp(
 
     val config by viewModel.config.collectAsStateWithLifecycle()
     val savedProjects by viewModel.savedProjects.collectAsStateWithLifecycle()
+    val buildRecords by viewModel.buildRecords.collectAsStateWithLifecycle()
+    val localAccountProfile by viewModel.localAccountProfile.collectAsStateWithLifecycle()
     val githubToken by viewModel.githubToken.collectAsStateWithLifecycle()
     val githubUser by viewModel.githubUser.collectAsStateWithLifecycle()
     val userRepos by viewModel.userRepos.collectAsStateWithLifecycle()
@@ -274,6 +282,7 @@ fun ApkForgeApp(
                         }
                         composable(ForgeRoutes.BUILDS) {
                             BuildsScreen(
+                                buildRecords = buildRecords,
                                 activeRepo = activeRepo,
                                 runs = workflowRuns,
                                 isLoading = isLoadingRuns,
@@ -282,11 +291,19 @@ fun ApkForgeApp(
                                 selectedRunJobs = selectedRunJobs,
                                 isLoadingJobs = isLoadingJobs,
                                 viewModel = viewModel,
+                                onNavigateToStudio = { navigateTo(ForgeRoutes.STUDIO) },
                                 onNavigateToReleases = {
                                     viewModel.refreshReleases()
                                     navigateTo(ForgeRoutes.RELEASES)
                                 },
-                                onNavigateToGitHub = { navigateTo(ForgeRoutes.GITHUB) }
+                                onNavigateToGitHub = { navigateTo(ForgeRoutes.GITHUB) },
+                                onSaveBuildApkAs = { record ->
+                                    viewModel.prepareApkSaveBytesFromBuild(record)
+                                    saveApkLauncher.launch(record.apkFileName.ifBlank { "app-release.apk" })
+                                },
+                                onShareBuildApk = { record ->
+                                    shareLocalApk(context, record.localApkPath, record.appName)
+                                }
                             )
                         }
                         composable(ForgeRoutes.RELEASES) {
@@ -302,6 +319,9 @@ fun ApkForgeApp(
                         }
                         composable(ForgeRoutes.GITHUB) {
                             GitHubScreen(
+                                localProfile = localAccountProfile,
+                                savedDraftsCount = savedProjects.size,
+                                builtApksCount = buildRecords.size,
                                 token = githubToken,
                                 user = githubUser,
                                 repos = userRepos,
@@ -329,6 +349,28 @@ fun ApkForgeApp(
             val fileName = instantApkResult?.fileName ?: "app-release.apk"
             saveApkLauncher.launch(fileName)
         },
+        onShareApk = {
+            instantApkResult?.let { res ->
+                shareLocalApk(context, res.localApkPath, res.fileName)
+            }
+        },
+        onViewBuilds = { navigateTo(ForgeRoutes.BUILDS) },
         onDismiss = { viewModel.dismissInstantApkResult() }
     )
+}
+
+private fun shareLocalApk(context: Context, localPath: String, label: String) {
+    if (localPath.isBlank()) return
+    val file = File(localPath)
+    if (!file.exists()) return
+    runCatching {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/vnd.android.package-archive"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, label)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, "Share APK"))
+    }
 }

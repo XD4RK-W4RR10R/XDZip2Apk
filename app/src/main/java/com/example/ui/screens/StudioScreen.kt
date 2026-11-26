@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -94,6 +95,7 @@ import com.example.ui.theme.ForgeEmeraldContainer
 import com.example.ui.theme.ForgeIndigo
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.viewmodel.ApkForgeViewModel
+import java.io.File
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -111,6 +113,7 @@ fun StudioScreen(
     var showYaml by remember { mutableStateOf(false) }
     var showSplashSettings by remember { mutableStateOf(false) }
     var showAdvancedWebView by remember { mutableStateOf(false) }
+    var showPermissionOverrides by remember { mutableStateOf(false) }
     var showSigningSettings by remember { mutableStateOf(false) }
     var showMonetization by remember { mutableStateOf(false) }
 
@@ -185,7 +188,7 @@ fun StudioScreen(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_forge_banner),
-                    contentDescription = "APK Forge Studio Banner",
+                    contentDescription = "XD AI Studio Banner",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -231,7 +234,7 @@ fun StudioScreen(
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
-                                    text = "GITHUB RELEASES ENGINE",
+                                    text = "INSTANT + CLOUD APK ENGINE",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = ForgeEmerald
                                 )
@@ -247,7 +250,7 @@ fun StudioScreen(
                                 .clickable { onNavigateToGitHub() }
                         ) {
                             Text(
-                                text = if (githubUser != null) "@${githubUser.login}" else "Connect GitHub",
+                                text = if (githubUser != null) "@${githubUser.login}" else "Account",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (githubUser != null) ForgeEmerald else MaterialTheme.colorScheme.tertiary,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -257,13 +260,13 @@ fun StudioScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
                     Text(
-                        text = "APK Forge Studio",
+                        text = "XD AI Studio",
                         style = MaterialTheme.typography.headlineMedium,
                         color = Color.White
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Convert Website URLs, HTML, or AI Studio ZIP bundles into signed Android APKs & AABs via GitHub Releases.",
+                        text = "Preview and convert AI Studio ZIPs, HTML, or Websites into signed Android APKs instantly or via GitHub Releases.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFCBD5E1)
                     )
@@ -358,7 +361,7 @@ fun StudioScreen(
                         Spacer(modifier = Modifier.height(10.dp))
                         OutlinedTextField(
                             value = config.htmlContent,
-                            onValueChange = { v -> viewModel.updateConfig { it.copy(htmlContent = v) } },
+                            onValueChange = { v -> viewModel.updateHtmlContent(v) },
                             label = { Text("index.html Source") },
                             minLines = 5,
                             maxLines = 9,
@@ -396,7 +399,21 @@ fun StudioScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (config.zipIsNodeProject) {
+                                if (config.zipIsNativeAndroid) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = ForgeEmeraldContainer,
+                                        border = BorderStroke(1.dp, ForgeEmerald.copy(alpha = 0.4f))
+                                    ) {
+                                        Text(
+                                            text = "Native Android Gradle Project (Auto-Signed APK)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ForgeEmerald,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                } else if (config.zipIsNodeProject) {
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Surface(
                                         shape = RoundedCornerShape(50),
@@ -479,8 +496,14 @@ fun StudioScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         if (config.iconUriString.isNotBlank()) {
+                            val parsed = remember(config.iconUriString) { Uri.parse(config.iconUriString) }
+                            val modelData: Any = if (parsed.scheme == "file" && parsed.path != null) {
+                                File(parsed.path!!)
+                            } else {
+                                parsed
+                            }
                             AsyncImage(
-                                model = Uri.parse(config.iconUriString),
+                                model = modelData,
                                 contentDescription = "Selected app icon",
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
@@ -510,6 +533,25 @@ fun StudioScreen(
                                 .fillMaxWidth()
                                 .testTag("app_name_input")
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (config.iconUriString.isNotBlank()) "Tap icon to change" else "Auto-set from ZIP or tap",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (config.iconUriString.isNotBlank()) {
+                                TextButton(
+                                    onClick = { viewModel.setAppIconUri(null) },
+                                    modifier = Modifier.testTag("reset_app_icon_button")
+                                ) {
+                                    Text("Reset", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -719,43 +761,96 @@ fun StudioScreen(
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        Icons.Rounded.Security,
+                        Icons.Rounded.AutoAwesome,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = ForgeEmerald,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Generated APK Permissions", style = MaterialTheme.typography.titleSmall)
+                    Text("Auto-Detected Permissions", style = MaterialTheme.typography.titleSmall)
                 }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Automatically detected from your project files. No manual selection required.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Spacer(modifier = Modifier.height(8.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    FilterChip(
-                        selected = config.permLocation,
-                        onClick = { viewModel.updateConfig { it.copy(permLocation = !it.permLocation) } },
-                        label = { Text("Location") },
-                        modifier = Modifier.testTag("perm_location_chip")
-                    )
-                    FilterChip(
-                        selected = config.permCamera,
-                        onClick = { viewModel.updateConfig { it.copy(permCamera = !it.permCamera) } },
-                        label = { Text("Camera") },
-                        modifier = Modifier.testTag("perm_camera_chip")
-                    )
-                    FilterChip(
-                        selected = config.permMicrophone,
-                        onClick = { viewModel.updateConfig { it.copy(permMicrophone = !it.permMicrophone) } },
-                        label = { Text("Microphone") },
-                        modifier = Modifier.testTag("perm_mic_chip")
-                    )
-                    FilterChip(
-                        selected = config.permVibrate,
-                        onClick = { viewModel.updateConfig { it.copy(permVibrate = !it.permVibrate) } },
-                        label = { Text("Vibrate") },
-                        modifier = Modifier.testTag("perm_vibrate_chip")
-                    )
+                    config.activePermissionLabels.forEach { label ->
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = ForgeEmeraldContainer,
+                            border = BorderStroke(1.dp, ForgeEmerald.copy(alpha = 0.4f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Security,
+                                    contentDescription = null,
+                                    tint = ForgeEmerald,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ForgeEmerald,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                ExpandableHeaderRow(
+                    title = "Manual Permission Override (Optional)",
+                    expanded = showPermissionOverrides,
+                    onClick = { showPermissionOverrides = !showPermissionOverrides },
+                    tag = "toggle_permission_overrides"
+                )
+                AnimatedVisibility(visible = showPermissionOverrides) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        FilterChip(
+                            selected = config.permLocation,
+                            onClick = { viewModel.updateConfig { it.copy(permLocation = !it.permLocation) } },
+                            label = { Text("Location") },
+                            modifier = Modifier.testTag("perm_location_chip")
+                        )
+                        FilterChip(
+                            selected = config.permCamera,
+                            onClick = { viewModel.updateConfig { it.copy(permCamera = !it.permCamera) } },
+                            label = { Text("Camera") },
+                            modifier = Modifier.testTag("perm_camera_chip")
+                        )
+                        FilterChip(
+                            selected = config.permMicrophone,
+                            onClick = { viewModel.updateConfig { it.copy(permMicrophone = !it.permMicrophone) } },
+                            label = { Text("Microphone") },
+                            modifier = Modifier.testTag("perm_mic_chip")
+                        )
+                        FilterChip(
+                            selected = config.permVibrate,
+                            onClick = { viewModel.updateConfig { it.copy(permVibrate = !it.permVibrate) } },
+                            label = { Text("Vibrate") },
+                            modifier = Modifier.testTag("perm_vibrate_chip")
+                        )
+                        FilterChip(
+                            selected = config.permNotifications,
+                            onClick = { viewModel.updateConfig { it.copy(permNotifications = !it.permNotifications) } },
+                            label = { Text("Notifications") },
+                            modifier = Modifier.testTag("perm_notifications_chip")
+                        )
+                    }
                 }
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
@@ -985,7 +1080,7 @@ fun StudioScreen(
                             Text(
                                 text = activeRepo.ifBlank {
                                     if (githubUser != null) {
-                                        "Auto-create ${githubUser.login}/apkforge-${config.safeSlug}"
+                                        "Auto-create ${githubUser.login}/xdai-${config.safeSlug}"
                                     } else {
                                         "Tap to connect GitHub account"
                                     }
@@ -1003,12 +1098,37 @@ fun StudioScreen(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
+                if (config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNativeAndroid) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = ForgeEmeraldContainer,
+                        border = BorderStroke(1.dp, ForgeEmerald.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Native Kotlin/Java Gradle ZIP ready: GitHub Cloud Build compiles native source into an auto-signed Release APK & AAB. (Instant mode also auto-signs if ZIP contains a pre-built .apk)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ForgeEmerald,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+
                 Button(
                     onClick = { viewModel.buildInstantApk() },
                     enabled = !isBuildingInstantApk,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
+                        containerColor = if (config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNativeAndroid) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                        contentColor = if (config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNativeAndroid) {
+                            MaterialTheme.colorScheme.onSecondary
+                        } else {
+                            MaterialTheme.colorScheme.onPrimary
+                        }
                     ),
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
@@ -1028,7 +1148,11 @@ fun StudioScreen(
                         Icon(Icons.Rounded.Android, contentDescription = null)
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = "Generate Instant APK (No GitHub)",
+                            text = if (config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNativeAndroid) {
+                                "Instant Auto-Sign Prebuilt APK (No GitHub)"
+                            } else {
+                                "Generate Instant APK (No GitHub)"
+                            },
                             style = MaterialTheme.typography.labelLarge
                         )
                     }
@@ -1045,8 +1169,16 @@ fun StudioScreen(
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.secondary,
-                        contentColor = MaterialTheme.colorScheme.onSecondary
+                        containerColor = if (config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNativeAndroid) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.secondary
+                        },
+                        contentColor = if (config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNativeAndroid) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSecondary
+                        }
                     ),
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
@@ -1057,10 +1189,15 @@ fun StudioScreen(
                     Icon(Icons.Rounded.RocketLaunch, contentDescription = null)
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = if (githubUser == null) {
-                            "Connect GitHub for Cloud Release"
-                        } else {
-                            "Build APK & Publish GitHub Release"
+                        text = when {
+                            githubUser == null && config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNativeAndroid ->
+                                "Connect GitHub to Build Native APK"
+                            githubUser == null ->
+                                "Connect GitHub for Cloud Release"
+                            config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNativeAndroid ->
+                                "Build Native Auto-Signed APK (GitHub Release)"
+                            else ->
+                                "Build APK & Publish GitHub Release"
                         },
                         style = MaterialTheme.typography.labelLarge
                     )

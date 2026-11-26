@@ -8,6 +8,9 @@ import android.util.Base64
 import com.example.data.generator.AndroidProjectGenerator
 import com.example.data.generator.LocalApkBuildResult
 import com.example.data.generator.OnDeviceApkBuilder
+import com.example.data.local.BuildRecordDao
+import com.example.data.local.BuildRecordEntity
+import com.example.data.local.LocalAccountProfile
 import com.example.data.local.ProjectDao
 import com.example.data.local.ProjectEntity
 import com.example.data.local.SettingsDataStore
@@ -23,6 +26,7 @@ import com.example.data.model.GitHubUser
 import com.example.data.model.GitTreeEntry
 import com.example.data.model.PutFileRequest
 import com.example.data.model.ReleaseAsset
+import com.example.data.model.SourceType
 import com.example.data.model.UpdateRefRequest
 import com.example.data.model.WorkflowJob
 import com.example.data.model.WorkflowRun
@@ -34,19 +38,28 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import java.io.File
 
 class ApkForgeRepository(
     private val context: Context,
     private val projectDao: ProjectDao,
+    private val buildRecordDao: BuildRecordDao,
     private val settingsStore: SettingsDataStore
 ) {
 
     val savedProjects: Flow<List<AppBuildConfig>> =
         projectDao.observeAllProjects().map { list -> list.map { it.toDomain() } }
 
+    val buildRecords: Flow<List<BuildRecordEntity>> =
+        buildRecordDao.observeAllBuilds()
+
     val githubToken: Flow<String> = settingsStore.githubToken
     val activeRepo: Flow<String> = settingsStore.activeRepo
     val publicReleaseRepo: Flow<String> = settingsStore.publicReleaseRepo
+    val cachedGithubUser: Flow<GitHubUser?> = settingsStore.cachedGithubUser
+    val localAccountProfile: Flow<LocalAccountProfile> = settingsStore.localAccountProfile
+    val activeDraftConfig: Flow<AppBuildConfig?> = settingsStore.activeDraftConfig
+    val isDarkTheme: Flow<Boolean> = settingsStore.isDarkTheme
 
     suspend fun saveProject(config: AppBuildConfig): Long {
         return projectDao.upsertProject(ProjectEntity.fromDomain(config))
@@ -56,10 +69,100 @@ class ApkForgeRepository(
         projectDao.deleteProjectById(id)
     }
 
+    suspend fun recordInstantApkBuildSuccess(config: AppBuildConfig, result: LocalApkBuildResult): Long {
+        val sourceLabel = when (config.sourceType) {
+            SourceType.WEB_URL -> config.websiteUrl.ifBlank { "Web URL" }
+            SourceType.HTML_CODE -> "HTML Bundle"
+            SourceType.PROJECT_ZIP -> config.zipFileName.ifBlank { "Project ZIP" }
+        }
+        return buildRecordDao.insertBuild(
+            BuildRecordEntity(
+                projectId = config.id,
+                appName = config.appName.ifBlank { "XD AI App" },
+                packageName = result.packageName,
+                versionName = config.versionName.ifBlank { "1.0.0" },
+                versionCode = config.versionCode,
+                sourceTypeName = config.sourceType.name,
+                sourceLabel = sourceLabel,
+                buildMode = "INSTANT_LOCAL",
+                status = "SUCCESS",
+                apkFileName = result.fileName,
+                localApkPath = result.localApkPath,
+                savedLocationLabel = result.savedLocationLabel,
+                fileSizeBytes = result.fileSizeBytes,
+                iconUriString = config.iconUriString,
+                permissionsSummary = config.activePermissionLabels.joinToString(", "),
+                configJson = SettingsDataStore.encodeConfigJson(config)
+            )
+        )
+    }
+
+    suspend fun recordInstantApkBuildFailure(config: AppBuildConfig, errorMsg: String): Long {
+        val sourceLabel = when (config.sourceType) {
+            SourceType.WEB_URL -> config.websiteUrl.ifBlank { "Web URL" }
+            SourceType.HTML_CODE -> "HTML Bundle"
+            SourceType.PROJECT_ZIP -> config.zipFileName.ifBlank { "Project ZIP" }
+        }
+        return buildRecordDao.insertBuild(
+            BuildRecordEntity(
+                projectId = config.id,
+                appName = config.appName.ifBlank { "XD AI App" },
+                packageName = config.packageName,
+                versionName = config.versionName,
+                versionCode = config.versionCode,
+                sourceTypeName = config.sourceType.name,
+                sourceLabel = sourceLabel,
+                buildMode = "INSTANT_LOCAL",
+                status = "FAILED",
+                iconUriString = config.iconUriString,
+                permissionsSummary = config.activePermissionLabels.joinToString(", "),
+                errorMessage = errorMsg,
+                configJson = SettingsDataStore.encodeConfigJson(config)
+            )
+        )
+    }
+
+    suspend fun recordGitHubBuildTriggered(config: AppBuildConfig, repoFullName: String): Long {
+        val sourceLabel = when (config.sourceType) {
+            SourceType.WEB_URL -> config.websiteUrl.ifBlank { "Web URL" }
+            SourceType.HTML_CODE -> "HTML Bundle"
+            SourceType.PROJECT_ZIP -> config.zipFileName.ifBlank { "Project ZIP" }
+        }
+        return buildRecordDao.insertBuild(
+            BuildRecordEntity(
+                projectId = config.id,
+                appName = config.appName.ifBlank { "XD AI App" },
+                packageName = config.packageName,
+                versionName = config.versionName,
+                versionCode = config.versionCode,
+                sourceTypeName = config.sourceType.name,
+                sourceLabel = sourceLabel,
+                buildMode = "GITHUB_CLOUD",
+                status = "TRIGGERED",
+                iconUriString = config.iconUriString,
+                permissionsSummary = config.activePermissionLabels.joinToString(", "),
+                targetRepoFullName = repoFullName,
+                releaseTag = config.releaseTag,
+                configJson = SettingsDataStore.encodeConfigJson(config)
+            )
+        )
+    }
+
+    suspend fun deleteBuildRecord(record: BuildRecordEntity) {
+        buildRecordDao.deleteBuildById(record.id)
+        if (record.localApkPath.isNotBlank()) {
+            runCatching { File(record.localApkPath).delete() }
+        }
+    }
+
     suspend fun saveGithubToken(token: String) = settingsStore.saveGithubToken(token)
+    suspend fun saveCachedGithubUser(user: GitHubUser) = settingsStore.saveCachedGithubUser(user)
     suspend fun clearGithubToken() = settingsStore.clearGithubToken()
     suspend fun saveActiveRepo(fullName: String) = settingsStore.saveActiveRepo(fullName)
     suspend fun savePublicReleaseRepo(fullName: String) = settingsStore.savePublicReleaseRepo(fullName)
+    suspend fun saveLocalAccountProfile(profile: LocalAccountProfile) = settingsStore.saveLocalAccountProfile(profile)
+    suspend fun saveActiveDraft(config: AppBuildConfig) = settingsStore.saveActiveDraft(config)
+    suspend fun saveThemeDark(dark: Boolean) = settingsStore.saveThemeDark(dark)
 
     suspend fun buildInstantApkOnDevice(config: AppBuildConfig): Result<LocalApkBuildResult> =
         withContext(Dispatchers.IO) {
@@ -92,7 +195,7 @@ class ApkForgeRepository(
             api.createRepo(
                 CreateRepoRequest(
                     name = repoName.trim().replace(Regex("[^a-zA-Z0-9._-]"), "-"),
-                    description = "Android APK built with APK Forge via GitHub Actions Releases",
+                    description = "Android APK built with XD AI Studio via GitHub Actions Releases",
                     private = isPrivate,
                     autoInit = true
                 )
@@ -190,7 +293,7 @@ class ApkForgeRepository(
                 logs += "Using repository $owner/$repo"
                 api.getRepo(owner, repo)
             } else {
-                val newRepoName = "apkforge-${config.safeSlug}"
+                val newRepoName = "xdai-${config.safeSlug}"
                 logs += "Provisioning repository ${user.login}/$newRepoName..."
                 runCatching {
                     api.getRepo(user.login, newRepoName)
@@ -198,7 +301,7 @@ class ApkForgeRepository(
                     val created = api.createRepo(
                         CreateRepoRequest(
                             name = newRepoName,
-                            description = "Android APK (${config.appName}) generated by APK Forge",
+                            description = "Android APK (${config.appName}) generated by XD AI Studio",
                             private = false,
                             autoInit = true
                         )
@@ -212,7 +315,6 @@ class ApkForgeRepository(
             val (owner, repo) = splitRepo(targetRepo.fullName)
             val branch = targetRepo.defaultBranch
 
-            // Ensure branch ref exists (handles brand-new empty repositories)
             var branchRefResp = api.getBranchRef(owner, repo, branch)
             if (!branchRefResp.isSuccessful) {
                 logs += "Initializing branch '$branch'..."
@@ -281,7 +383,7 @@ class ApkForgeRepository(
                 owner = owner,
                 repo = repo,
                 request = CreateCommitRequest(
-                    message = "APK Forge: build ${config.appName} (${config.releaseTag})",
+                    message = "XD AI Studio: build ${config.appName} (${config.releaseTag})",
                     tree = tree.sha,
                     parents = listOf(headCommitSha)
                 )
@@ -292,6 +394,8 @@ class ApkForgeRepository(
                 branch = branch,
                 request = UpdateRefRequest(sha = commit.sha, force = false)
             )
+
+            recordGitHubBuildTriggered(config, targetRepo.fullName)
 
             logs += "Atomic commit ${commit.sha.take(7)} pushed to '$branch'!"
             logs += "1 GitHub Actions build triggered -> Release '${config.releaseTag}-b*'."

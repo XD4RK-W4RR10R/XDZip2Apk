@@ -6,7 +6,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.generator.AndroidProjectGenerator
 import com.example.data.generator.LocalApkBuildResult
+import com.example.data.generator.WebBundlePreparer
 import com.example.data.local.AppDatabase
+import com.example.data.local.BuildRecordEntity
+import com.example.data.local.LocalAccountProfile
 import com.example.data.local.SettingsDataStore
 import com.example.data.model.AppBuildConfig
 import com.example.data.model.BuildPushProgress
@@ -36,6 +39,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 class ApkForgeViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -44,6 +48,7 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
         ApkForgeRepository(
             context = application.applicationContext,
             projectDao = db.projectDao(),
+            buildRecordDao = db.buildRecordDao(),
             settingsStore = SettingsDataStore(application.applicationContext)
         )
     }
@@ -53,6 +58,15 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
 
     val savedProjects: StateFlow<List<AppBuildConfig>> = repository.savedProjects
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val buildRecords: StateFlow<List<BuildRecordEntity>> = repository.buildRecords
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val localAccountProfile: StateFlow<LocalAccountProfile> = repository.localAccountProfile
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LocalAccountProfile())
+
+    val isDarkTheme: StateFlow<Boolean> = repository.isDarkTheme
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
     private val _githubToken = MutableStateFlow("")
     val githubToken: StateFlow<String> = _githubToken.asStateFlow()
@@ -115,16 +129,27 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
     val uiMessages: SharedFlow<String> = _uiMessages.asSharedFlow()
 
     private var pollingJob: Job? = null
+    private var draftSaveJob: Job? = null
+    private var pendingSaveApkBytes: ByteArray? = null
 
     init {
         viewModelScope.launch {
             val storedToken = repository.githubToken.first()
             val storedActiveRepo = repository.activeRepo.first()
             val storedPublicRepo = repository.publicReleaseRepo.first()
+            val cachedUser = repository.cachedGithubUser.first()
+            val restoredDraft = repository.activeDraftConfig.first()
 
             _githubToken.value = storedToken
+            _githubUser.value = cachedUser
             _activeRepo.value = storedActiveRepo
             _releasesRepoQuery.value = storedPublicRepo.ifBlank { storedActiveRepo }
+
+            if (restoredDraft != null) {
+                _config.value = restoredDraft
+            } else if (storedActiveRepo.isNotBlank()) {
+                _config.update { it.copy(targetRepoFullName = storedActiveRepo) }
+            }
 
             if (storedToken.isNotBlank()) {
                 connectWithToken(storedToken, silent = true)
@@ -138,34 +163,112 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    // --- Theme & Local Account ---
+
+    fun toggleTheme() {
+        viewModelScope.launch {
+            repository.saveThemeDark(!isDarkTheme.value)
+        }
+    }
+
+    fun saveLocalAccountProfile(displayName: String, email: String, packagePrefix: String) {
+        viewModelScope.launch {
+            val profile = LocalAccountProfile(
+                displayName = displayName,
+                email = email,
+                defaultPackagePrefix = packagePrefix
+            )
+            repository.saveLocalAccountProfile(profile)
+            _uiMessages.emit("Account profile saved locally on your phone")
+        }
+    }
+
     // --- Builder Config Mutators ---
 
     fun updateConfig(transform: (AppBuildConfig) -> AppBuildConfig) {
         _config.update { transform(it) }
+        scheduleDraftPersistence()
     }
 
-    fun setSourceType(type: SourceType) = updateConfig { it.copy(sourceType = type) }
+    private fun scheduleDraftPersistence() {
+        draftSaveJob?.cancel()
+        draftSaveJob = viewModelScope.launch {
+            delay(350)
+            repository.saveActiveDraft(_config.value)
+        }
+    }
+
+    fun setSourceType(type: SourceType) = updateConfig { current ->
+        if (type == SourceType.HTML_CODE) {
+            val detected = WebBundlePreparer.detectPermissionsFromHtml(current.htmlContent)
+            current.copy(
+                sourceType = type,
+                permLocation = detected.location,
+                permCamera = detected.camera,
+                permMicrophone = detected.microphone,
+                permVibrate = detected.vibrate,
+                permNotifications = detected.notifications
+            )
+        } else {
+            current.copy(sourceType = type)
+        }
+    }
+
+    fun updateHtmlContent(html: String) {
+        val detected = WebBundlePreparer.detectPermissionsFromHtml(html)
+        updateConfig {
+            it.copy(
+                htmlContent = html,
+                permLocation = detected.location,
+                permCamera = detected.camera,
+                permMicrophone = detected.microphone,
+                permVibrate = detected.vibrate,
+                permNotifications = detected.notifications
+            )
+        }
+    }
+
     fun setBuildTarget(target: BuildTarget) = updateConfig { it.copy(buildTarget = target) }
     fun setOrientation(mode: ScreenOrientationMode) = updateConfig { it.copy(orientation = mode) }
     fun setSigningMode(mode: SigningMode) = updateConfig { it.copy(signingMode = mode) }
 
     fun setKeystoreFile(uri: Uri, fileName: String) {
-        updateConfig {
-            it.copy(
-                signingMode = SigningMode.CUSTOM_KEYSTORE,
-                keystoreUriString = uri.toString(),
-                keystoreFileName = fileName.ifBlank { "release-keystore.jks" }
-            )
-        }
-        viewModelScope.launch {
-            _uiMessages.emit("Attached keystore: $fileName")
+        viewModelScope.launch(Dispatchers.IO) {
+            val app = getApplication<Application>()
+            val safeName = fileName.ifBlank { "release-keystore.jks" }
+            val cachedUri = WebBundlePreparer.copyUriToWorkspaceFile(app, uri, "keystores", safeName) ?: uri
+            updateConfig {
+                it.copy(
+                    signingMode = SigningMode.CUSTOM_KEYSTORE,
+                    keystoreUriString = cachedUri.toString(),
+                    keystoreFileName = safeName
+                )
+            }
+            _uiMessages.emit("Attached keystore: $safeName")
         }
     }
 
     fun loadProjectConfig(project: AppBuildConfig) {
         _config.value = project
+        scheduleDraftPersistence()
         viewModelScope.launch {
-            _uiMessages.emit("Loaded project '${project.appName}'")
+            _uiMessages.emit("Loaded '${project.appName}'")
+        }
+    }
+
+    fun loadBuildRecordIntoStudio(record: BuildRecordEntity): Boolean {
+        val decoded = if (record.configJson.isNotBlank()) {
+            SettingsDataStore.decodeConfigJson(record.configJson)
+        } else null
+        return if (decoded != null) {
+            _config.value = decoded
+            scheduleDraftPersistence()
+            viewModelScope.launch {
+                _uiMessages.emit("Loaded '${decoded.appName}' into Studio")
+            }
+            true
+        } else {
+            false
         }
     }
 
@@ -174,19 +277,29 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
             val current = _config.value
             val id = repository.saveProject(current)
             _config.update { it.copy(id = id) }
-            _uiMessages.emit("Saved '${current.appName}' to studio projects")
+            repository.saveActiveDraft(_config.value)
+            _uiMessages.emit("Saved '${current.appName}' to Studio drafts")
         }
     }
 
     fun deleteProject(id: Long) {
         viewModelScope.launch {
             repository.deleteProject(id)
-            _uiMessages.emit("Project removed")
+            _uiMessages.emit("Draft removed")
+        }
+    }
+
+    fun deleteBuildRecord(record: BuildRecordEntity) {
+        viewModelScope.launch {
+            repository.deleteBuildRecord(record)
+            _uiMessages.emit("Build removed from history")
         }
     }
 
     fun resetNewProject() {
-        _config.value = AppBuildConfig(targetRepoFullName = _activeRepo.value)
+        updateConfig {
+            AppBuildConfig(targetRepoFullName = _activeRepo.value)
+        }
     }
 
     fun importHtmlFromUri(uri: Uri) {
@@ -197,13 +310,26 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
                 }.orEmpty()
             }.onSuccess { html ->
                 if (html.isNotBlank()) {
-                    _config.update {
+                    val detected = WebBundlePreparer.detectPermissionsFromHtml(html)
+                    val titleMatch = Regex("<title[^>]*>([^<]+)</title>", RegexOption.IGNORE_CASE).find(html)
+                    val title = titleMatch?.groupValues?.getOrNull(1)?.trim()
+                    val pkgPrefix = localAccountProfile.value.defaultPackagePrefix.ifBlank { "com.xdaistudio" }
+                    updateConfig {
+                        val nextName = if (!title.isNullOrBlank()) title.take(36) else it.appName
+                        val slug = nextName.lowercase().replace(Regex("[^a-z0-9]+"), "").ifBlank { "webapp" }
                         it.copy(
                             sourceType = SourceType.HTML_CODE,
-                            htmlContent = html
+                            htmlContent = html,
+                            appName = nextName,
+                            packageName = "$pkgPrefix.$slug",
+                            permLocation = detected.location,
+                            permCamera = detected.camera,
+                            permMicrophone = detected.microphone,
+                            permVibrate = detected.vibrate,
+                            permNotifications = detected.notifications
                         )
                     }
-                    _uiMessages.emit("Imported HTML (${html.length} chars)")
+                    _uiMessages.emit("Imported HTML (${html.length} chars) & auto-detected permissions")
                 }
             }.onFailure {
                 _uiMessages.emit("Could not read HTML file: ${it.localizedMessage}")
@@ -214,18 +340,49 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
     fun importZipFromUri(uri: Uri, displayName: String) {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
-                AndroidProjectGenerator.inspectZipSummary(getApplication(), uri)
-            }.onSuccess { inspection ->
-                _config.update {
-                    it.copy(
+                WebBundlePreparer.inspectAndCacheZip(
+                    context = getApplication(),
+                    uri = uri,
+                    displayName = displayName
+                )
+            }.onSuccess { analysis ->
+                val pkgPrefix = localAccountProfile.value.defaultPackagePrefix.ifBlank { "com.xdaistudio" }
+                updateConfig { current ->
+                    val resolvedName = analysis.detectedAppName?.takeIf { it.isNotBlank() } ?: current.appName
+                    val slug = resolvedName.lowercase().replace(Regex("[^a-z0-9]+"), "").ifBlank { "webapp" }
+                    val resolvedPkg = when {
+                        !analysis.detectedPackageName.isNullOrBlank() ->
+                            AndroidProjectGenerator.sanitizePackageName(analysis.detectedPackageName)
+                        analysis.detectedAppName != null ->
+                            AndroidProjectGenerator.sanitizePackageName("$pkgPrefix.$slug")
+                        else -> current.packageName
+                    }
+                    current.copy(
                         sourceType = SourceType.PROJECT_ZIP,
                         zipFileName = displayName.ifBlank { "project-bundle.zip" },
-                        zipFileUriString = uri.toString(),
-                        zipEntryCount = inspection.entryCount,
-                        zipIsNodeProject = inspection.isNodeProject
+                        zipFileUriString = analysis.cachedZipUriString,
+                        zipEntryCount = analysis.entryCount,
+                        zipIsNodeProject = analysis.isNodeProject,
+                        zipIsNativeAndroid = analysis.isNativeAndroid,
+                        appName = resolvedName,
+                        packageName = resolvedPkg,
+                        iconUriString = analysis.detectedIconUriString ?: current.iconUriString,
+                        permLocation = analysis.detectedPermissions.location,
+                        permCamera = analysis.detectedPermissions.camera,
+                        permMicrophone = analysis.detectedPermissions.microphone,
+                        permVibrate = analysis.detectedPermissions.vibrate,
+                        permNotifications = analysis.detectedPermissions.notifications
                     )
                 }
-                _uiMessages.emit("Loaded ZIP: ${inspection.entryCount} files (${inspection.summaryNote})")
+
+                val autoFeatures = buildList {
+                    if (analysis.isNativeAndroid) add("Native Android Gradle")
+                    if (analysis.detectedAppName != null) add("Name")
+                    if (analysis.detectedPackageName != null) add("Package ID")
+                    if (analysis.detectedIconUriString != null) add("Icon")
+                    add("Permissions")
+                }.joinToString(", ")
+                _uiMessages.emit("ZIP loaded (${analysis.entryCount} files). Auto-set: $autoFeatures")
             }.onFailure {
                 _uiMessages.emit("Invalid ZIP file: ${it.localizedMessage}")
             }
@@ -233,7 +390,15 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setAppIconUri(uri: Uri?) {
-        _config.update { it.copy(iconUriString = uri?.toString().orEmpty()) }
+        if (uri == null) {
+            updateConfig { it.copy(iconUriString = "") }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val app = getApplication<Application>()
+            val cached = WebBundlePreparer.copyUriToWorkspaceFile(app, uri, "icons", "custom_icon.png") ?: uri
+            updateConfig { it.copy(iconUriString = cached.toString()) }
+        }
     }
 
     fun exportProjectZip(destinationUri: Uri) {
@@ -261,29 +426,44 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             _isBuildingInstantApk.value = true
             val savedId = repository.saveProject(currentConfig)
-            _config.update { it.copy(id = savedId) }
+            val updatedConfig = currentConfig.copy(id = savedId)
+            _config.value = updatedConfig
+            repository.saveActiveDraft(updatedConfig)
 
-            repository.buildInstantApkOnDevice(currentConfig)
+            repository.buildInstantApkOnDevice(updatedConfig)
                 .onSuccess { result ->
+                    repository.recordInstantApkBuildSuccess(updatedConfig, result)
+                    pendingSaveApkBytes = result.apkBytes
                     _instantApkResult.value = result
                     _uiMessages.emit("Generated ${result.fileName} (${result.savedLocationLabel})")
                 }
                 .onFailure { err ->
-                    _uiMessages.emit("Instant APK build failed: ${err.localizedMessage}")
+                    val msg = err.localizedMessage ?: "Unknown build error"
+                    repository.recordInstantApkBuildFailure(updatedConfig, msg)
+                    _uiMessages.emit("Instant APK build failed: $msg")
                 }
             _isBuildingInstantApk.value = false
         }
     }
 
+    fun prepareApkSaveBytesFromBuild(record: BuildRecordEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val file = File(record.localApkPath)
+            if (file.exists()) {
+                pendingSaveApkBytes = file.readBytes()
+            }
+        }
+    }
+
     fun saveInstantApkToUri(destinationUri: Uri) {
-        val result = _instantApkResult.value ?: return
+        val bytes = pendingSaveApkBytes ?: _instantApkResult.value?.apkBytes ?: return
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 getApplication<Application>().contentResolver.openOutputStream(destinationUri)?.use { out ->
-                    out.write(result.apkBytes)
+                    out.write(bytes)
                 } ?: error("Cannot open output stream")
             }.onSuccess {
-                _uiMessages.emit("Saved ${result.fileName}")
+                _uiMessages.emit("Saved APK file successfully")
             }.onFailure {
                 _uiMessages.emit("Save failed: ${it.localizedMessage}")
             }
@@ -310,6 +490,7 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
                     _githubToken.value = clean
                     _githubUser.value = user
                     repository.saveGithubToken(clean)
+                    repository.saveCachedGithubUser(user)
                     val reposResult = repository.fetchUserRepos(clean)
                     reposResult.onSuccess { repos ->
                         _userRepos.value = repos
@@ -322,8 +503,9 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
                     }
                 }
                 .onFailure { err ->
-                    _githubError.value = err.localizedMessage ?: "Invalid GitHub token"
+                    // Keep cached user & token intact when silent/offline so account remains available
                     if (!silent) {
+                        _githubError.value = err.localizedMessage ?: "Invalid GitHub token"
                         _uiMessages.emit("GitHub auth failed: ${err.localizedMessage}")
                     }
                 }
@@ -374,7 +556,7 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
 
     fun selectActiveRepo(fullName: String) {
         _activeRepo.value = fullName
-        _config.update { it.copy(targetRepoFullName = fullName) }
+        updateConfig { it.copy(targetRepoFullName = fullName) }
         _releasesRepoQuery.value = fullName
         viewModelScope.launch {
             repository.saveActiveRepo(fullName)
@@ -390,7 +572,7 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
         val token = _githubToken.value
         if (token.isBlank()) {
             viewModelScope.launch {
-                _uiMessages.emit("Connect your GitHub Token in the GitHub tab first")
+                _uiMessages.emit("Connect your GitHub Token in the Account tab first")
             }
             return
         }
@@ -400,9 +582,11 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
 
         viewModelScope.launch {
             val savedId = repository.saveProject(currentConfig)
-            _config.update { it.copy(id = savedId) }
+            val updated = currentConfig.copy(id = savedId)
+            _config.value = updated
+            repository.saveActiveDraft(updated)
 
-            repository.pushAndBuildOnGitHub(token, currentConfig, targetRepo)
+            repository.pushAndBuildOnGitHub(token, updated, targetRepo)
                 .collect { progress ->
                     _pushProgress.value = progress
                     if (progress.isSuccess) {

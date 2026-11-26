@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "APK Forge"
+rootProject.name = "XD AI Studio"
 
 include(":app")

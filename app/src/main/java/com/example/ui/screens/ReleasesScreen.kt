@@ -98,7 +98,7 @@ fun ReleasesScreen(
                         value = repoQuery,
                         onValueChange = { viewModel.updateReleasesRepoQuery(it) },
                         label = { Text("GitHub Repository (owner/repo)") },
-                        placeholder = { Text("username/apkforge-myapp") },
+                        placeholder = { Text("username/xdai-myapp") },
                         singleLine = true,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFamily),
                         modifier = Modifier

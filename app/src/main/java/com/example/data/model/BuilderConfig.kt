@@ -27,7 +27,7 @@ enum class SigningMode(val label: String, val description: String) {
 data class AppBuildConfig(
     val id: Long = 0L,
     val appName: String = "My Web App",
-    val packageName: String = "com.apkforge.webapp",
+    val packageName: String = "com.xdaistudio.webapp",
     val versionName: String = "1.0.0",
     val versionCode: Int = 1,
     val sourceType: SourceType = SourceType.WEB_URL,
@@ -37,6 +37,7 @@ data class AppBuildConfig(
     val zipFileUriString: String = "",
     val zipEntryCount: Int = 0,
     val zipIsNodeProject: Boolean = false,
+    val zipIsNativeAndroid: Boolean = false,
     val accentHex: String = "#00D084",
     val orientation: ScreenOrientationMode = ScreenOrientationMode.AUTO,
     val jsEnabled: Boolean = true,
@@ -52,15 +53,16 @@ data class AppBuildConfig(
     // Splash & Offline
     val enableSplashScreen: Boolean = true,
     val splashBgHex: String = "#0B111E",
-    val splashTagline: String = "Powered by APK Forge",
+    val splashTagline: String = "Powered by XD AI Studio",
     val splashDurationMs: Int = 1200,
     val enableOfflinePage: Boolean = true,
     val offlineMessage: String = "No internet connection. Pull down to retry.",
-    // Generated APK Permissions
+    // Generated APK Permissions (auto-detected from source + editable if needed)
     val permLocation: Boolean = false,
     val permCamera: Boolean = false,
     val permMicrophone: Boolean = false,
     val permVibrate: Boolean = false,
+    val permNotifications: Boolean = false,
     // Monetization
     val admobAppId: String = "",
     val admobBannerId: String = "",
@@ -82,7 +84,17 @@ data class AppBuildConfig(
         get() = appName.lowercase()
             .replace(Regex("[^a-z0-9]+"), "-")
             .trim('-')
-            .ifEmpty { "apkforge-app" }
+            .ifEmpty { "xd-ai-app" }
+
+    val activePermissionLabels: List<String>
+        get() = buildList {
+            add("Internet")
+            if (permCamera) add("Camera")
+            if (permMicrophone) add("Microphone")
+            if (permLocation) add("Location")
+            if (permVibrate) add("Vibrate")
+            if (permNotifications) add("Notifications")
+        }
 
     companion object {
         val DEFAULT_HTML_TEMPLATE = """
@@ -91,7 +103,7 @@ data class AppBuildConfig(
             <head>
               <meta charset="UTF-8" />
               <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-              <title>APK Forge App</title>
+              <title>XD AI Studio App</title>
               <style>
                 body {
                   margin: 0;
@@ -117,8 +129,8 @@ data class AppBuildConfig(
             </head>
             <body>
               <div class="card">
-                <h1>Built with APK Forge</h1>
-                <p>Edit this HTML or import your own HTML/ZIP bundle to compile via GitHub Releases.</p>
+                <h1>Built with XD AI Studio</h1>
+                <p>Edit this HTML or import your own HTML/ZIP bundle to preview and build signed APKs.</p>
               </div>
             </body>
             </html>

@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,13 +25,20 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -61,17 +69,33 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.local.BuildRecordEntity
 import com.example.data.model.WorkflowJob
 import com.example.data.model.WorkflowRun
 import com.example.ui.components.BuildStatusPill
 import com.example.ui.components.ForgeSectionCard
+import com.example.ui.components.formatFileSize
 import com.example.ui.theme.ForgeAmber
+import com.example.ui.theme.ForgeAmberContainer
 import com.example.ui.theme.ForgeCoral
+import com.example.ui.theme.ForgeCoralContainer
 import com.example.ui.theme.ForgeEmerald
+import com.example.ui.theme.ForgeEmeraldContainer
 import com.example.ui.theme.ForgeIndigo
+import com.example.ui.theme.ForgeIndigoContainer
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.viewmodel.ApkForgeViewModel
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private enum class BuildsSectionTab {
+    BUILT_APPS,
+    GITHUB_PIPELINE
+}
 
 private enum class BuildFilter(val label: String) {
     ALL("All"),
@@ -82,6 +106,7 @@ private enum class BuildFilter(val label: String) {
 
 @Composable
 fun BuildsScreen(
+    buildRecords: List<BuildRecordEntity>,
     activeRepo: String,
     runs: List<WorkflowRun>,
     isLoading: Boolean,
@@ -90,11 +115,23 @@ fun BuildsScreen(
     selectedRunJobs: List<WorkflowJob>,
     isLoadingJobs: Boolean,
     viewModel: ApkForgeViewModel,
+    onNavigateToStudio: () -> Unit,
     onNavigateToReleases: () -> Unit,
     onNavigateToGitHub: () -> Unit,
+    onSaveBuildApkAs: (BuildRecordEntity) -> Unit,
+    onShareBuildApk: (BuildRecordEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    var selectedTab by remember {
+        mutableStateOf(
+            if (buildRecords.isNotEmpty() || activeRepo.isBlank()) {
+                BuildsSectionTab.BUILT_APPS
+            } else {
+                BuildsSectionTab.GITHUB_PIPELINE
+            }
+        )
+    }
     var filter by remember { mutableStateOf(BuildFilter.ALL) }
     var inspectedRun by remember { mutableStateOf<WorkflowRun?>(null) }
 
@@ -112,115 +149,235 @@ fun BuildsScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Section Mode Switcher: Built Apps vs GitHub Pipeline
         item {
-            ForgeSectionCard(
-                title = "GitHub Actions Pipeline",
-                subtitle = if (activeRepo.isNotBlank()) activeRepo else "No repository selected",
-                trailing = {
-                    IconButton(
-                        onClick = { viewModel.refreshWorkflowRuns() },
-                        modifier = Modifier.testTag("refresh_builds_button")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { selectedTab = BuildsSectionTab.BUILT_APPS }
+                        .testTag("tab_built_apps"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (selectedTab == BuildsSectionTab.BUILT_APPS) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (selectedTab == BuildsSectionTab.BUILT_APPS) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        }
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
                     ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh workflow runs")
+                        Icon(
+                            Icons.Rounded.Android,
+                            contentDescription = null,
+                            tint = if (selectedTab == BuildsSectionTab.BUILT_APPS) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Built Apps (${buildRecords.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Live Auto-Refresh (10s)",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Switch(
-                        checked = autoPoll,
-                        onCheckedChange = { viewModel.toggleAutoPollBuilds(it) },
-                        modifier = Modifier.testTag("auto_poll_switch")
-                    )
-                }
 
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { selectedTab = BuildsSectionTab.GITHUB_PIPELINE }
+                        .testTag("tab_github_pipeline"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (selectedTab == BuildsSectionTab.GITHUB_PIPELINE) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (selectedTab == BuildsSectionTab.GITHUB_PIPELINE) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        }
+                    )
                 ) {
-                    BuildFilter.entries.forEach { item ->
-                        FilterChip(
-                            selected = filter == item,
-                            onClick = { filter = item },
-                            label = { Text(item.label) },
-                            modifier = Modifier.testTag("build_filter_${item.name.lowercase()}")
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            Icons.Rounded.CloudQueue,
+                            contentDescription = null,
+                            tint = if (selectedTab == BuildsSectionTab.GITHUB_PIPELINE) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "GitHub (${runs.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
             }
         }
 
-        if (isLoading) {
-            item {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(50))
-                )
-            }
-        }
-
-        if (!error.isNullOrBlank()) {
-            item {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = error,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(14.dp)
+        if (selectedTab == BuildsSectionTab.BUILT_APPS) {
+            if (buildRecords.isEmpty()) {
+                item {
+                    EmptyBuildsCard(
+                        title = "No Built Apps Yet",
+                        message = "Generate an Instant APK or push a GitHub Release build from Studio. All your built APKs stay saved right here on your device.",
+                        actionLabel = "Go to Studio",
+                        onAction = onNavigateToStudio
+                    )
+                }
+            } else {
+                items(buildRecords, key = { it.id }) { record ->
+                    BuildRecordCard(
+                        record = record,
+                        onShareApk = { onShareBuildApk(record) },
+                        onSaveApkAs = { onSaveBuildApkAs(record) },
+                        onLoadInStudio = {
+                            if (viewModel.loadBuildRecordIntoStudio(record)) {
+                                onNavigateToStudio()
+                            }
+                        },
+                        onViewReleases = onNavigateToReleases,
+                        onDelete = { viewModel.deleteBuildRecord(record) }
                     )
                 }
             }
-        }
-
-        if (activeRepo.isBlank()) {
-            item {
-                EmptyBuildsCard(
-                    title = "No GitHub Repository Selected",
-                    message = "Connect your GitHub account or select a repository to watch APK compilation runs.",
-                    actionLabel = "Configure GitHub",
-                    onAction = onNavigateToGitHub
-                )
-            }
-        } else if (filteredRuns.isEmpty() && !isLoading) {
-            item {
-                EmptyBuildsCard(
-                    title = "No Workflow Runs Found",
-                    message = "Push a build from Studio to trigger GitHub Actions and generate a Release APK.",
-                    actionLabel = "Check Releases",
-                    onAction = onNavigateToReleases
-                )
-            }
         } else {
-            items(filteredRuns, key = { it.id }) { run ->
-                WorkflowRunCard(
-                    run = run,
-                    onInspect = {
-                        inspectedRun = run
-                        viewModel.loadJobsForRun(run.id)
-                    },
-                    onRerun = { viewModel.rerunWorkflow(run.id) },
-                    onCancel = { viewModel.cancelWorkflow(run.id) },
-                    onOpenBrowser = {
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(run.htmlUrl)))
+            item {
+                ForgeSectionCard(
+                    title = "GitHub Actions Pipeline",
+                    subtitle = if (activeRepo.isNotBlank()) activeRepo else "No repository selected",
+                    trailing = {
+                        IconButton(
+                            onClick = { viewModel.refreshWorkflowRuns() },
+                            modifier = Modifier.testTag("refresh_builds_button")
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Refresh workflow runs")
                         }
-                    },
-                    onOpenReleases = onNavigateToReleases
-                )
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Live Auto-Refresh (10s)",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Switch(
+                            checked = autoPoll,
+                            onCheckedChange = { viewModel.toggleAutoPollBuilds(it) },
+                            modifier = Modifier.testTag("auto_poll_switch")
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        BuildFilter.entries.forEach { item ->
+                            FilterChip(
+                                selected = filter == item,
+                                onClick = { filter = item },
+                                label = { Text(item.label) },
+                                modifier = Modifier.testTag("build_filter_${item.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (isLoading) {
+                item {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(50))
+                    )
+                }
+            }
+
+            if (!error.isNullOrBlank()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = error,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                }
+            }
+
+            if (activeRepo.isBlank()) {
+                item {
+                    EmptyBuildsCard(
+                        title = "No GitHub Repository Selected",
+                        message = "Connect your GitHub account or select a repository to watch cloud APK compilation runs.",
+                        actionLabel = "Configure Account",
+                        onAction = onNavigateToGitHub
+                    )
+                }
+            } else if (filteredRuns.isEmpty() && !isLoading) {
+                item {
+                    EmptyBuildsCard(
+                        title = "No Workflow Runs Found",
+                        message = "Push a build from Studio to trigger GitHub Actions and generate a Release APK.",
+                        actionLabel = "Check Releases",
+                        onAction = onNavigateToReleases
+                    )
+                }
+            } else {
+                items(filteredRuns, key = { it.id }) { run ->
+                    WorkflowRunCard(
+                        run = run,
+                        onInspect = {
+                            inspectedRun = run
+                            viewModel.loadJobsForRun(run.id)
+                        },
+                        onRerun = { viewModel.rerunWorkflow(run.id) },
+                        onCancel = { viewModel.cancelWorkflow(run.id) },
+                        onOpenBrowser = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(run.htmlUrl)))
+                            }
+                        },
+                        onOpenReleases = onNavigateToReleases
+                    )
+                }
             }
         }
     }
@@ -232,6 +389,237 @@ fun BuildsScreen(
             isLoading = isLoadingJobs,
             onDismiss = { inspectedRun = null }
         )
+    }
+}
+
+@Composable
+private fun BuildRecordCard(
+    record: BuildRecordEntity,
+    onShareApk: () -> Unit,
+    onSaveApkAs: () -> Unit,
+    onLoadInStudio: () -> Unit,
+    onViewReleases: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val hasLocalApkFile = remember(record.localApkPath) {
+        record.localApkPath.isNotBlank() && File(record.localApkPath).exists()
+    }
+    val dateText = remember(record.createdAt) {
+        SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date(record.createdAt))
+    }
+
+    val (statusLabel, statusBg, statusFg) = when (record.status) {
+        "SUCCESS" -> Triple("Built", ForgeEmeraldContainer, ForgeEmerald)
+        "TRIGGERED" -> Triple("Cloud Triggered", ForgeIndigoContainer, ForgeIndigo)
+        else -> Triple("Failed", ForgeCoralContainer, ForgeCoral)
+    }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("build_record_card_${record.id}"),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (record.iconUriString.isNotBlank()) {
+                        val uri = Uri.parse(record.iconUriString)
+                        val model: Any = if (uri.scheme == "file" && uri.path != null) File(uri.path!!) else uri
+                        AsyncImage(
+                            model = model,
+                            contentDescription = "${record.appName} icon",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(
+                            Icons.Rounded.Android,
+                            contentDescription = null,
+                            tint = ForgeEmerald,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = record.appName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = record.packageName,
+                        fontFamily = JetBrainsMonoFamily,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "v${record.versionName} (${record.versionCode}) • $dateText",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.testTag("delete_build_${record.id}")
+                ) {
+                    Icon(
+                        Icons.Rounded.Delete,
+                        contentDescription = "Delete build record",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = statusBg,
+                    border = BorderStroke(1.dp, statusFg.copy(alpha = 0.35f))
+                ) {
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = statusFg,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Text(
+                        text = if (record.buildMode == "INSTANT_LOCAL") "Instant APK" else "GitHub Cloud",
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+                if (record.fileSizeBytes > 0L) {
+                    Text(
+                        text = formatFileSize(record.fileSizeBytes),
+                        fontFamily = JetBrainsMonoFamily,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ForgeEmerald
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = "Source: ${record.sourceLabel} • Perms: ${record.permissionsSummary}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            if (record.savedLocationLabel.isNotBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "File: ${record.savedLocationLabel}",
+                    fontFamily = JetBrainsMonoFamily,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (!record.errorMessage.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = ForgeAmberContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = record.errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ForgeAmber,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (hasLocalApkFile) {
+                    Button(
+                        onClick = onShareApk,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("share_build_${record.id}")
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Share APK")
+                    }
+                    OutlinedButton(
+                        onClick = onSaveApkAs,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("save_build_${record.id}")
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Save As")
+                    }
+                } else if (record.buildMode == "GITHUB_CLOUD") {
+                    Button(
+                        onClick = onViewReleases,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.Build, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Releases")
+                    }
+                }
+
+                if (record.configJson.isNotBlank()) {
+                    OutlinedButton(
+                        onClick = onLoadInStudio,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("edit_build_${record.id}")
+                    ) {
+                        Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Studio")
+                    }
+                }
+            }
+        }
     }
 }
 

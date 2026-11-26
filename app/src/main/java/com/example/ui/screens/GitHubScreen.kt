@@ -28,8 +28,11 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -61,15 +64,20 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.data.local.LocalAccountProfile
 import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubUser
 import com.example.ui.components.ForgeSectionCard
 import com.example.ui.theme.ForgeEmerald
+import com.example.ui.theme.ForgeEmeraldContainer
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.viewmodel.ApkForgeViewModel
 
 @Composable
 fun GitHubScreen(
+    localProfile: LocalAccountProfile,
+    savedDraftsCount: Int,
+    builtApksCount: Int,
     token: String,
     user: GitHubUser?,
     repos: List<GitHubRepo>,
@@ -80,6 +88,9 @@ fun GitHubScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    var profileName by remember(localProfile.displayName) { mutableStateOf(localProfile.displayName) }
+    var profileEmail by remember(localProfile.email) { mutableStateOf(localProfile.email) }
+    var pkgPrefix by remember(localProfile.defaultPackagePrefix) { mutableStateOf(localProfile.defaultPackagePrefix) }
     var tokenInput by remember(token) { mutableStateOf(token) }
     var showToken by remember { mutableStateOf(false) }
     var showCreateRepoDialog by remember { mutableStateOf(false) }
@@ -89,11 +100,100 @@ fun GitHubScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Account Card
+        // Local Phone Account & Persistence Card
         item {
             ForgeSectionCard(
-                title = "GitHub Connection",
-                subtitle = "Authenticate with a Personal Access Token (repo + workflow scopes)"
+                title = "Phone Account & Local Data",
+                subtitle = "Stored safely on your device while XD AI Studio stays installed"
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = ForgeEmeraldContainer,
+                    border = BorderStroke(1.dp, ForgeEmerald.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.PhoneAndroid,
+                            contentDescription = null,
+                            tint = ForgeEmerald
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "On-Device Storage Active",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = ForgeEmerald,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "$builtApksCount built APKs • $savedDraftsCount saved drafts • Active workspace persisted",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedTextField(
+                    value = profileName,
+                    onValueChange = { profileName = it },
+                    label = { Text("Developer / Studio Name") },
+                    placeholder = { Text("Your Name") },
+                    leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("local_profile_name_input")
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = profileEmail,
+                    onValueChange = { profileEmail = it },
+                    label = { Text("Developer Email (Optional)") },
+                    placeholder = { Text("dev@example.com") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("local_profile_email_input")
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = pkgPrefix,
+                    onValueChange = { pkgPrefix = it },
+                    label = { Text("Default Package Prefix") },
+                    placeholder = { Text("com.xdaistudio") },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFamily),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("local_profile_prefix_input")
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Button(
+                    onClick = { viewModel.saveLocalAccountProfile(profileName, profileEmail, pkgPrefix) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("save_local_profile_button")
+                ) {
+                    Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Save Account on Phone")
+                }
+            }
+        }
+
+        // GitHub Cloud Account Card
+        item {
+            ForgeSectionCard(
+                title = "GitHub Cloud Connection",
+                subtitle = "Optional — authenticate with a Personal Access Token (repo + workflow scopes)"
             ) {
                 if (user != null) {
                     Row(
@@ -189,7 +289,7 @@ fun GitHubScreen(
 
                         OutlinedButton(
                             onClick = {
-                                val url = "https://github.com/settings/tokens/new?scopes=repo,workflow&description=APKForge"
+                                val url = "https://github.com/settings/tokens/new?scopes=repo,workflow&description=XDAIStudio"
                                 runCatching {
                                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                                 }
@@ -206,7 +306,7 @@ fun GitHubScreen(
 
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = "Tip: Select 'repo' and 'workflow' scopes when generating your GitHub token so APK Forge can push project files and trigger GitHub Actions Releases.",
+                        text = "Tip: Select 'repo' and 'workflow' scopes when generating your GitHub token so XD AI Studio can push project files and trigger GitHub Actions Releases.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -219,7 +319,7 @@ fun GitHubScreen(
             item {
                 ForgeSectionCard(
                     title = "Builder Repositories",
-                    subtitle = "Select an existing repo or create a dedicated APK Forge repo",
+                    subtitle = "Select an existing repo or create a dedicated XD AI Studio repo",
                     trailing = {
                         Row {
                             IconButton(
@@ -351,7 +451,7 @@ private fun CreateRepoDialog(
     onDismiss: () -> Unit,
     onCreate: (String, Boolean) -> Unit
 ) {
-    var repoName by remember { mutableStateOf("apkforge-my-app") }
+    var repoName by remember { mutableStateOf("xdai-my-app") }
     var isPrivate by remember { mutableStateOf(false) }
 
     AlertDialog(

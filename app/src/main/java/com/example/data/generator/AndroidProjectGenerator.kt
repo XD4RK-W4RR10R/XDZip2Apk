@@ -26,7 +26,8 @@ data class GeneratedFile(
 data class ZipInspectionResult(
     val summaryNote: String,
     val entryCount: Int,
-    val isNodeProject: Boolean
+    val isNodeProject: Boolean,
+    val isNativeAndroid: Boolean = false
 )
 
 object AndroidProjectGenerator {
@@ -45,8 +46,8 @@ object AndroidProjectGenerator {
             .filter { it.isNotBlank() }
         return when {
             parts.size >= 2 -> parts.joinToString(".")
-            parts.size == 1 -> "com.apkforge.${parts.first()}"
-            else -> "com.apkforge.webapp"
+            parts.size == 1 -> "com.xdaistudio.${parts.first()}"
+            else -> "com.xdaistudio.webapp"
         }
     }
 
@@ -55,14 +56,29 @@ object AndroidProjectGenerator {
         var hasRootDistIndex = false
         var hasPackageJson = false
         var hasAnyIndexHtml = false
+        var hasAppGradle = false
+        var hasAndroidManifest = false
 
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            ZipInputStream(stream).use { zis ->
+        val stream = if (uri.scheme == "file" && uri.path != null) {
+            java.io.File(uri.path!!).inputStream()
+        } else {
+            context.contentResolver.openInputStream(uri)
+        }
+        stream?.use { input ->
+            ZipInputStream(input).use { zis ->
                 var entry: ZipEntry? = zis.nextEntry
                 while (entry != null) {
                     val name = entry.name.trimStart('/')
                     if (!entry.isDirectory && !name.startsWith("__MACOSX") && !name.contains("node_modules/")) {
                         count++
+                        if (name.endsWith("app/build.gradle.kts", ignoreCase = true) ||
+                            name.endsWith("app/build.gradle", ignoreCase = true)
+                        ) {
+                            hasAppGradle = true
+                        }
+                        if (name.endsWith("app/src/main/AndroidManifest.xml", ignoreCase = true)) {
+                            hasAndroidManifest = true
+                        }
                         if (name.endsWith("package.json", ignoreCase = true) && name.count { it == '/' } <= 1) {
                             hasPackageJson = true
                         }
@@ -81,14 +97,16 @@ object AndroidProjectGenerator {
             }
         }
 
-        val isNode = hasPackageJson && !hasRootDistIndex
+        val isNative = hasAppGradle && hasAndroidManifest
+        val isNode = !isNative && hasPackageJson && !hasRootDistIndex
         val note = when {
+            isNative -> "Native Android Gradle project (compiles Kotlin/Compose APK & AAB)"
             isNode -> "AI Studio / Node project (auto-builds with Vite/npm)"
             hasRootDistIndex -> "Pre-built dist/ bundle"
             hasAnyIndexHtml -> "Static HTML bundle"
             else -> "Web asset archive"
         }
-        return ZipInspectionResult(note, count, isNode)
+        return ZipInspectionResult(note, count, isNode, isNative)
     }
 
     fun generateProjectFiles(context: Context, config: AppBuildConfig): List<GeneratedFile> {
@@ -96,11 +114,30 @@ object AndroidProjectGenerator {
         val pkgPath = pkg.replace('.', '/')
         val files = mutableListOf<GeneratedFile>()
 
-        // 1. GitHub Actions workflow that compiles & publishes APK/AAB to GitHub Releases
+        // 1. GitHub Actions workflow that compiles & publishes signed APK/AAB to GitHub Releases
         files += GeneratedFile(
             path = ".github/workflows/apkforge-release.yml",
             bytes = buildWorkflowYaml(config).toByteArray(Charsets.UTF_8)
         )
+
+        // If user uploaded a Native Android Gradle ZIP, preserve its native Kotlin/Java/Compose tree directly
+        if (config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNativeAndroid) {
+            val nativeEntries = extractZipEntries(context, config.zipFileUriString, targetPrefix = "")
+                .filterNot { it.path.equals(".github/workflows/apkforge-release.yml", ignoreCase = true) }
+            if (nativeEntries.isNotEmpty()) {
+                files += nativeEntries
+                if (config.signingMode == SigningMode.CUSTOM_KEYSTORE && config.keystoreUriString.isNotBlank()) {
+                    loadRawUriBytes(context, config.keystoreUriString)?.let { ksBytes ->
+                        files += GeneratedFile(
+                            path = "app/release-keystore.jks",
+                            bytes = ksBytes,
+                            isBinary = true
+                        )
+                    }
+                }
+                return files
+            }
+        }
 
         // 2. Gradle root files
         files += GeneratedFile(
@@ -259,7 +296,7 @@ object AndroidProjectGenerator {
             bytes = """
                 # ${config.appName}
 
-                Generated with **APK Forge** — compiles Android APKs automatically via GitHub Actions and publishes them to **GitHub Releases**.
+                Generated with **XD AI Studio** — compiles Android APKs automatically via GitHub Actions and publishes them to **GitHub Releases**.
 
                 - **Package ID:** `$pkg`
                 - **Version:** `${config.versionName}` (${config.versionCode})
@@ -285,17 +322,23 @@ object AndroidProjectGenerator {
     }
 
     fun buildWorkflowYaml(config: AppBuildConfig): String {
-        val buildCommand = when (config.buildTarget) {
-            BuildTarget.RELEASE_APK -> "gradle assembleRelease --no-daemon"
-            BuildTarget.DEBUG_APK -> "gradle assembleDebug --no-daemon"
-            BuildTarget.RELEASE_AAB_AND_APK -> "gradle assembleRelease bundleRelease --no-daemon"
+        val isNativeZip = config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNativeAndroid
+        val alias = config.keystoreAlias.ifBlank { "apkforge" }
+        val storePass = config.keystoreStorePass.ifBlank { "android" }
+        val keyPass = config.keystoreKeyPass.ifBlank { "android" }
+
+        val gradleTasks = when (config.buildTarget) {
+            BuildTarget.RELEASE_APK -> "assembleRelease"
+            BuildTarget.DEBUG_APK -> "assembleDebug"
+            BuildTarget.RELEASE_AAB_AND_APK -> "assembleRelease bundleRelease"
         }
+
         val tagBase = config.releaseTag.trim().ifEmpty { "v${config.versionName}" }
 
-        val nodeBuildStep = if (config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNodeProject) {
+        val nodeBuildStep = if (config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNodeProject && !isNativeZip) {
             """
                   - name: Set up Node.js for Web Bundle
-                    uses: actions/setup-node@v4
+                    uses: actions/setup-node@v5
                     with:
                       node-version: '20'
 
@@ -312,6 +355,9 @@ object AndroidProjectGenerator {
                       elif [ -d out ]; then
                         cp -r out/* ../app/src/main/assets/
                       fi
+                      if [ -f ../app/src/main/assets/index.html ]; then
+                        sed -i 's|src="/|src="./|g; s|href="/|href="./|g' ../app/src/main/assets/index.html
+                      fi
             """.trimEnd()
         } else ""
 
@@ -319,44 +365,77 @@ object AndroidProjectGenerator {
             SigningMode.GITHUB_SECRETS -> """
                   - name: Decode Signing Keystore from GitHub Secrets
                     run: |
+                      mkdir -p app
                       if [ -n "${'$'}{{ secrets.KEYSTORE_BASE64 }}" ]; then
                         echo "${'$'}{{ secrets.KEYSTORE_BASE64 }}" | base64 -d > app/release-keystore.jks
-                      else
+                      elif [ ! -f app/release-keystore.jks ]; then
                         keytool -genkeypair -v \
                           -keystore app/release-keystore.jks \
-                          -alias "${config.keystoreAlias.ifBlank { "apkforge" }}" \
+                          -alias "$alias" \
                           -keyalg RSA -keysize 2048 -validity 10000 \
-                          -storepass "${config.keystoreStorePass.ifBlank { "android" }}" \
-                          -keypass "${config.keystoreKeyPass.ifBlank { "android" }}" \
-                          -dname "CN=APKForge, OU=Mobile, O=APKForge, L=Cloud, ST=Cloud, C=US"
+                          -storepass "$storePass" \
+                          -keypass "$keyPass" \
+                          -dname "CN=XDAIStudio, OU=Mobile, O=XDAIStudio, L=Cloud, ST=Cloud, C=US"
                       fi
             """.trimEnd()
             SigningMode.CUSTOM_KEYSTORE -> """
                   - name: Verify Custom Release Keystore
                     run: |
+                      mkdir -p app
                       if [ ! -f app/release-keystore.jks ]; then
                         echo "Custom keystore not found, generating fallback keystore"
                         keytool -genkeypair -v \
                           -keystore app/release-keystore.jks \
-                          -alias "${config.keystoreAlias.ifBlank { "apkforge" }}" \
+                          -alias "$alias" \
                           -keyalg RSA -keysize 2048 -validity 10000 \
-                          -storepass "${config.keystoreStorePass.ifBlank { "android" }}" \
-                          -keypass "${config.keystoreKeyPass.ifBlank { "android" }}" \
-                          -dname "CN=APKForge, OU=Mobile, O=APKForge, L=Cloud, ST=Cloud, C=US"
+                          -storepass "$storePass" \
+                          -keypass "$keyPass" \
+                          -dname "CN=XDAIStudio, OU=Mobile, O=XDAIStudio, L=Cloud, ST=Cloud, C=US"
                       fi
             """.trimEnd()
             SigningMode.AUTO_KEYSTORE -> """
                   - name: Prepare Release Keystore
                     run: |
+                      mkdir -p app
                       if [ ! -f app/release-keystore.jks ]; then
                         keytool -genkeypair -v \
                           -keystore app/release-keystore.jks \
-                          -alias "${config.keystoreAlias.ifBlank { "apkforge" }}" \
+                          -alias "$alias" \
                           -keyalg RSA -keysize 2048 -validity 10000 \
-                          -storepass "${config.keystoreStorePass.ifBlank { "android" }}" \
-                          -keypass "${config.keystoreKeyPass.ifBlank { "android" }}" \
-                          -dname "CN=APKForge, OU=Mobile, O=APKForge, L=Cloud, ST=Cloud, C=US"
+                          -storepass "$storePass" \
+                          -keypass "$keyPass" \
+                          -dname "CN=XDAIStudio, OU=Mobile, O=XDAIStudio, L=Cloud, ST=Cloud, C=US"
                       fi
+            """.trimEnd()
+        }
+
+        val buildRunBlock = if (isNativeZip) {
+            """
+                    run: |
+                      chmod +x ./gradlew 2>/dev/null || true
+                      KS_PATH="${'$'}PWD/app/release-keystore.jks"
+                      KS_PASS="${'$'}{KEYSTORE_PASSWORD:-$storePass}"
+                      KS_ALIAS="${'$'}{KEY_ALIAS:-$alias}"
+                      K_PASS="${'$'}{KEY_PASSWORD:-$keyPass}"
+                      if [ -f ./gradlew ]; then
+                        ./gradlew $gradleTasks --no-daemon --no-parallel --max-workers=2 --no-configuration-cache \
+                          -Dkotlin.compiler.execution.strategy=daemon -Djava.awt.headless=true \
+                          -Pandroid.injected.signing.store.file="${'$'}KS_PATH" \
+                          -Pandroid.injected.signing.store.password="${'$'}KS_PASS" \
+                          -Pandroid.injected.signing.key.alias="${'$'}KS_ALIAS" \
+                          -Pandroid.injected.signing.key.password="${'$'}K_PASS"
+                      else
+                        gradle $gradleTasks --no-daemon --no-parallel --max-workers=2 --no-configuration-cache \
+                          -Dkotlin.compiler.execution.strategy=daemon -Djava.awt.headless=true \
+                          -Pandroid.injected.signing.store.file="${'$'}KS_PATH" \
+                          -Pandroid.injected.signing.store.password="${'$'}KS_PASS" \
+                          -Pandroid.injected.signing.key.alias="${'$'}KS_ALIAS" \
+                          -Pandroid.injected.signing.key.password="${'$'}K_PASS"
+                      fi
+            """.trimEnd()
+        } else {
+            """
+                    run: gradle $gradleTasks --no-daemon --no-parallel --max-workers=2 --no-configuration-cache
             """.trimEnd()
         }
 
@@ -364,10 +443,30 @@ object AndroidProjectGenerator {
             """
                     env:
                       KEYSTORE_PASSWORD: ${'$'}{{ secrets.KEYSTORE_PASSWORD || 'android' }}
-                      KEY_ALIAS: ${'$'}{{ secrets.KEY_ALIAS || '${config.keystoreAlias.ifBlank { "apkforge" }}' }}
+                      KEY_ALIAS: ${'$'}{{ secrets.KEY_ALIAS || '$alias' }}
                       KEY_PASSWORD: ${'$'}{{ secrets.KEY_PASSWORD || 'android' }}
             """.trimEnd()
         } else ""
+
+        val collectStep = """
+                  - name: Collect & Ensure Auto-Signed Artifacts
+                    run: |
+                      mkdir -p release-dist
+                      find . -path "*/build/outputs/apk/*.apk" -exec cp {} release-dist/ \; 2>/dev/null || true
+                      find . -path "*/build/outputs/apk/*/*.apk" -exec cp {} release-dist/ \; 2>/dev/null || true
+                      find . -path "*/build/outputs/bundle/*/*.aab" -exec cp {} release-dist/ \; 2>/dev/null || true
+                      APKSIGNER="${'$'}(find "${'$'}{ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)"
+                      for apk in release-dist/*unsigned*.apk; do
+                        [ -f "${'$'}apk" ] || continue
+                        if [ -n "${'$'}APKSIGNER" ] && [ -f app/release-keystore.jks ]; then
+                          signed="${'$'}{apk/-unsigned/-signed}"
+                          "${'$'}APKSIGNER" sign --ks app/release-keystore.jks --ks-key-alias "$alias" --ks-pass "pass:$storePass" --key-pass "pass:$keyPass" --out "${'$'}signed" "${'$'}apk" && rm -f "${'$'}apk"
+                        fi
+                      done
+                      ls -lh release-dist/
+        """.trimEnd()
+
+        val javaVersion = if (isNativeZip) "21" else "17"
 
         return """
             name: Build & Release APK
@@ -385,33 +484,28 @@ object AndroidProjectGenerator {
                 runs-on: ubuntu-latest
                 steps:
                   - name: Checkout Source
-                    uses: actions/checkout@v4
+                    uses: actions/checkout@v5
             ${if (nodeBuildStep.isNotEmpty()) "\n$nodeBuildStep\n" else ""}
-                  - name: Set up JDK 17
-                    uses: actions/setup-java@v4
+                  - name: Set up JDK $javaVersion
+                    uses: actions/setup-java@v5
                     with:
                       distribution: 'temurin'
-                      java-version: '17'
+                      java-version: '$javaVersion'
 
                   - name: Set up Android SDK
                     uses: android-actions/setup-android@v3
 
                   - name: Set up Gradle
-                    uses: gradle/actions/setup-gradle@v4
+                    uses: gradle/actions/setup-gradle@v6
                     with:
                       gradle-version: '8.10.2'
 
             $signingStep
 
                   - name: Build Android Package
-            ${if (gradleEnvBlock.isNotEmpty()) "$gradleEnvBlock\n" else ""}        run: $buildCommand
+            ${if (gradleEnvBlock.isNotEmpty()) "$gradleEnvBlock\n" else ""}$buildRunBlock
 
-                  - name: Collect Release Artifacts
-                    run: |
-                      mkdir -p release-dist
-                      find app/build/outputs/apk -name "*.apk" -exec cp {} release-dist/ \; || true
-                      find app/build/outputs/bundle -name "*.aab" -exec cp {} release-dist/ \; || true
-                      ls -lh release-dist/
+            $collectStep
 
                   - name: Publish GitHub Release
                     uses: softprops/action-gh-release@v2
@@ -419,7 +513,7 @@ object AndroidProjectGenerator {
                       tag_name: $tagBase-b${'$'}{{ github.run_number }}
                       name: "${escapeKotlinString(config.appName)} ${config.versionName} (Build #${'$'}{{ github.run_number }})"
                       body: |
-                        Automated Android build generated by **APK Forge** via GitHub Actions.
+                        Automated ${if (isNativeZip) "Native Android" else "Android"} build generated by **XD AI Studio** via GitHub Actions.
                         - **Package:** `${sanitizePackageName(config.packageName)}`
                         - **Target:** `${config.buildTarget.label}`
                         - **Signing:** `${config.signingMode.label}`
@@ -520,6 +614,9 @@ object AndroidProjectGenerator {
             }
             if (config.permVibrate) {
                 add("""<uses-permission android:name="android.permission.VIBRATE" />""")
+            }
+            if (config.permNotifications) {
+                add("""<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />""")
             }
         }.joinToString("\n    ")
 
@@ -898,6 +995,9 @@ object AndroidProjectGenerator {
                     if (${config.permLocation}) toRequest += Manifest.permission.ACCESS_FINE_LOCATION
                     if (${config.permCamera}) toRequest += Manifest.permission.CAMERA
                     if (${config.permMicrophone}) toRequest += Manifest.permission.RECORD_AUDIO
+                    if (${config.permNotifications} && android.os.Build.VERSION.SDK_INT >= 33) {
+                        toRequest += Manifest.permission.POST_NOTIFICATIONS
+                    }
                     val missing = toRequest.filter {
                         ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
                     }
@@ -931,8 +1031,13 @@ object AndroidProjectGenerator {
         if (uriString.isBlank()) return null
         return runCatching {
             val uri = Uri.parse(uriString)
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                val bitmap = BitmapFactory.decodeStream(stream) ?: return null
+            val stream = if (uri.scheme == "file" && uri.path != null) {
+                java.io.File(uri.path!!).inputStream()
+            } else {
+                context.contentResolver.openInputStream(uri)
+            }
+            stream?.use { input ->
+                val bitmap = BitmapFactory.decodeStream(input) ?: return null
                 val scaled = Bitmap.createScaledBitmap(bitmap, 192, 192, true)
                 ByteArrayOutputStream().use { baos ->
                     scaled.compress(Bitmap.CompressFormat.PNG, 100, baos)
@@ -947,7 +1052,13 @@ object AndroidProjectGenerator {
     private fun loadRawUriBytes(context: Context, uriString: String): ByteArray? {
         if (uriString.isBlank()) return null
         return runCatching {
-            context.contentResolver.openInputStream(Uri.parse(uriString))?.use { it.readBytes() }
+            val uri = Uri.parse(uriString)
+            val stream = if (uri.scheme == "file" && uri.path != null) {
+                java.io.File(uri.path!!).inputStream()
+            } else {
+                context.contentResolver.openInputStream(uri)
+            }
+            stream?.use { it.readBytes() }
         }.getOrNull()
     }
 
@@ -961,17 +1072,22 @@ object AndroidProjectGenerator {
         runCatching {
             val uri = Uri.parse(uriString)
             val rawEntries = mutableListOf<Pair<String, ByteArray>>()
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                ZipInputStream(stream).use { zis ->
+            val stream = if (uri.scheme == "file" && uri.path != null) {
+                java.io.File(uri.path!!).inputStream()
+            } else {
+                context.contentResolver.openInputStream(uri)
+            }
+            stream?.use { input ->
+                ZipInputStream(input).use { zis ->
                     var entry: ZipEntry? = zis.nextEntry
-                    while (entry != null && rawEntries.size < 140) {
+                    while (entry != null && rawEntries.size < 1000) {
                         val name = entry.name.trimStart('/')
                         if (!entry.isDirectory && !name.contains("..") &&
                             !name.startsWith("__MACOSX") && !name.contains("node_modules/") &&
                             !name.startsWith(".git/")
                         ) {
                             val bytes = zis.readBytes()
-                            if (bytes.size <= 2 * 1024 * 1024) {
+                            if (bytes.size <= 15 * 1024 * 1024) {
                                 rawEntries += name to bytes
                             }
                         }
@@ -981,15 +1097,27 @@ object AndroidProjectGenerator {
                 }
             }
 
-            // Strip common top-level wrapper folder if all entries share one or dist/ exists
-            val anchor = rawEntries.firstOrNull {
-                it.first.endsWith("package.json", ignoreCase = true) ||
-                    it.first.endsWith("index.html", ignoreCase = true)
-            }?.first
-            val stripPrefix = if (anchor != null && anchor.contains('/')) {
-                anchor.substringBeforeLast('/') + "/"
+            // Strip common top-level wrapper folder when all entries share one or shallowest project root exists
+            val topDirs = rawEntries.mapNotNull { (path, _) ->
+                if (path.contains('/')) path.substringBefore('/') else ""
+            }.toSet()
+            val stripPrefix = if (topDirs.size == 1 && topDirs.first().isNotEmpty()) {
+                topDirs.first() + "/"
             } else {
-                ""
+                val anchor = rawEntries
+                    .filter { (path, _) ->
+                        path.endsWith("settings.gradle.kts", ignoreCase = true) ||
+                            path.endsWith("settings.gradle", ignoreCase = true) ||
+                            path.endsWith("package.json", ignoreCase = true) ||
+                            path.endsWith("index.html", ignoreCase = true)
+                    }
+                    .minByOrNull { it.first.count { ch -> ch == '/' } }
+                    ?.first
+                if (anchor != null && anchor.contains('/')) {
+                    anchor.substringBeforeLast('/') + "/"
+                } else {
+                    ""
+                }
             }
 
             rawEntries.forEach { (rawName, bytes) ->

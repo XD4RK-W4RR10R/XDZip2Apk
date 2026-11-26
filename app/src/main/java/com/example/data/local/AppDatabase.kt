@@ -4,14 +4,60 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [ProjectEntity::class], version = 2, exportSchema = false)
+@Database(
+    entities = [ProjectEntity::class, BuildRecordEntity::class],
+    version = 4,
+    exportSchema = false
+)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun projectDao(): ProjectDao
+    abstract fun buildRecordDao(): BuildRecordDao
 
     companion object {
         @Volatile
         private var INSTANCE: AppDatabase? = null
+
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE builder_projects ADD COLUMN permNotifications INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `build_records` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `projectId` INTEGER NOT NULL,
+                        `appName` TEXT NOT NULL,
+                        `packageName` TEXT NOT NULL,
+                        `versionName` TEXT NOT NULL,
+                        `versionCode` INTEGER NOT NULL,
+                        `sourceTypeName` TEXT NOT NULL,
+                        `sourceLabel` TEXT NOT NULL,
+                        `buildMode` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `apkFileName` TEXT NOT NULL,
+                        `localApkPath` TEXT NOT NULL,
+                        `savedLocationLabel` TEXT NOT NULL,
+                        `fileSizeBytes` INTEGER NOT NULL,
+                        `iconUriString` TEXT NOT NULL,
+                        `permissionsSummary` TEXT NOT NULL,
+                        `targetRepoFullName` TEXT NOT NULL,
+                        `releaseTag` TEXT NOT NULL,
+                        `errorMessage` TEXT,
+                        `configJson` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE builder_projects ADD COLUMN zipIsNativeAndroid INTEGER NOT NULL DEFAULT 0")
+            }
+        }
 
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
@@ -20,7 +66,8 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "apk_forge.db"
                 )
-                    .fallbackToDestructiveMigration(dropAllTables = true)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
+                    .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }
             }

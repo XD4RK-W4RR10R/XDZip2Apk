@@ -1,6 +1,6 @@
 {
-  "name": "APK Forge",
-  "description": "Mobile Web-to-APK and Project-to-APK builder powered by GitHub Actions and GitHub Releases.",
+  "name": "XD AI Studio",
+  "description": "XD AI Studio — Convert Website URLs, HTML, and AI Studio ZIP projects into signed Android APKs on-device or via GitHub Releases.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

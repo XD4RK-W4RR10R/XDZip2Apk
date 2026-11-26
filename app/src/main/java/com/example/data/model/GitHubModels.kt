@@ -36,7 +36,7 @@ data class RepoOwner(
 @JsonClass(generateAdapter = true)
 data class CreateRepoRequest(
     val name: String,
-    val description: String = "Android APK built with APK Forge via GitHub Actions Releases",
+    val description: String = "Android APK built with XD AI Studio via GitHub Actions Releases",
     val private: Boolean = false,
     @Json(name = "auto_init") val autoInit: Boolean = true
 )

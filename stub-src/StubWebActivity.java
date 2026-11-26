@@ -1,10 +1,12 @@
 package com.apkforge.stub;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.DownloadManager;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
 import android.graphics.Color;
 import android.net.Uri;
@@ -25,6 +27,7 @@ import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -36,32 +39,39 @@ import android.widget.Toast;
 
 import org.json.JSONObject;
 
-import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.net.InetAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 public class StubWebActivity extends Activity {
+
+    private static final String LOCAL_HOST = "xdaistudio.local";
 
     private WebView webView;
     private ProgressBar progressBar;
     private LinearLayout splashView;
     private ValueCallback<Uri[]> fileUploadCallback;
-    private LocalAssetServer localServer;
+    private final Map<String, String> assetPathIndex = new HashMap<>();
+    private final Set<String> exactAssetPaths = new HashSet<>();
 
     private String sourceType = "WEB_URL";
     private String entryUrl = "https://example.com";
-    private String appName = "APK Forge App";
+    private String appName = "XD AI App";
     private String accentHex = "#00D084";
     private String splashBgHex = "#0B111E";
-    private String splashTagline = "Powered by APK Forge";
-    private int splashDurationMs = 1200;
+    private String splashTagline = "Powered by XD AI Studio";
+    private int splashDurationMs = 900;
     private boolean enableSplash = true;
     private boolean enableOffline = true;
     private String offlineMessage = "You appear to be offline.";
@@ -73,16 +83,21 @@ public class StubWebActivity extends Activity {
     private boolean fullscreenMode = false;
     private boolean showProgressBar = true;
     private boolean permLocation = false;
+    private boolean permCamera = false;
+    private boolean permMicrophone = false;
+    private boolean permNotifications = false;
     private String customUserAgent = "";
     private String customJs = "";
 
     private static final int FILE_CHOOSER_REQUEST = 1001;
+    private static final int RUNTIME_PERM_REQUEST = 1002;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         loadConfig();
+        requestConfiguredPermissions();
 
         if (fullscreenMode) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -103,13 +118,38 @@ public class StubWebActivity extends Activity {
             }
         }
 
-        if ("PROJECT_ZIP".equals(sourceType)) {
-            startLocalServer();
-        } else if ("HTML_CODE".equals(sourceType)) {
-            entryUrl = "file:///android_asset/www/index.html";
+        if (!"WEB_URL".equals(sourceType)) {
+            indexAssets("www");
+            entryUrl = "https://" + LOCAL_HOST + "/index.html";
         }
 
         FrameLayout container = new FrameLayout(this);
+        try {
+            container.setBackgroundColor(Color.parseColor(splashBgHex));
+        } catch (Exception e) {
+            container.setBackgroundColor(Color.parseColor("#0B111E"));
+        }
+
+        if (!fullscreenMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH) {
+            container.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+                @Override
+                public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        android.graphics.Insets sys = insets.getInsets(WindowInsets.Type.systemBars());
+                        v.setPadding(sys.left, sys.top, sys.right, sys.bottom);
+                    } else {
+                        v.setPadding(
+                            insets.getSystemWindowInsetLeft(),
+                            insets.getSystemWindowInsetTop(),
+                            insets.getSystemWindowInsetRight(),
+                            insets.getSystemWindowInsetBottom()
+                        );
+                    }
+                    return insets;
+                }
+            });
+        }
+
         LinearLayout rootLayout = new LinearLayout(this);
         rootLayout.setOrientation(LinearLayout.VERTICAL);
 
@@ -119,7 +159,7 @@ public class StubWebActivity extends Activity {
             progressBar.setVisibility(View.GONE);
             rootLayout.addView(
                 progressBar,
-                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 8)
+                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 6)
             );
         }
 
@@ -127,25 +167,42 @@ public class StubWebActivity extends Activity {
         WebSettings ws = webView.getSettings();
         ws.setJavaScriptEnabled(jsEnabled);
         ws.setDomStorageEnabled(domStorageEnabled);
+        ws.setDatabaseEnabled(true);
         ws.setSupportZoom(zoomEnabled);
         ws.setBuiltInZoomControls(zoomEnabled);
         ws.setDisplayZoomControls(false);
         ws.setAllowFileAccess(allowFileAccess);
+        ws.setAllowContentAccess(true);
+        ws.setAllowFileAccessFromFileURLs(true);
+        ws.setAllowUniversalAccessFromFileURLs(true);
+        ws.setMediaPlaybackRequiresUserGesture(false);
         ws.setGeolocationEnabled(permLocation);
         ws.setLoadWithOverviewMode(true);
         ws.setUseWideViewPort(true);
-        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         if (customUserAgent != null && !customUserAgent.isEmpty()) {
             ws.setUserAgentString(customUserAgent);
         }
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                Uri url = request != null ? request.getUrl() : null;
+                if (url == null || !LOCAL_HOST.equalsIgnoreCase(url.getHost())) {
+                    return null;
+                }
+                return serveLocalAsset(url);
+            }
+
+            @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri target = request.getUrl();
                 if (target == null) return false;
+                if (LOCAL_HOST.equalsIgnoreCase(target.getHost())) {
+                    return false;
+                }
                 String scheme = target.getScheme() == null ? "" : target.getScheme();
-                if ("http".equals(scheme) || "https".equals(scheme) || "file".equals(scheme)) {
+                if ("http".equals(scheme) || "https".equals(scheme) || "file".equals(scheme) || "blob".equals(scheme) || "data".equals(scheme)) {
                     if (openExternalInBrowser && "WEB_URL".equals(sourceType)) {
                         String homeHost = Uri.parse(entryUrl).getHost();
                         if (homeHost != null && target.getHost() != null && !target.getHost().equals(homeHost)) {
@@ -171,7 +228,7 @@ public class StubWebActivity extends Activity {
 
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                if (request.isForMainFrame() && enableOffline) {
+                if (request.isForMainFrame() && enableOffline && "WEB_URL".equals(sourceType)) {
                     String html = "<html><body style='background:#0b111e;color:#f1f5f9;font-family:sans-serif;display:flex;height:100vh;align-items:center;justify-content:center;text-align:center;padding:24px;'><div><h2 style='color:" + accentHex + "'>Offline</h2><p>" + escapeHtml(offlineMessage) + "</p><button onclick='location.reload()' style='background:" + accentHex + ";color:#002114;border:none;padding:12px 24px;border-radius:10px;font-weight:bold;margin-top:12px;'>Retry</button></div></body></html>";
                     view.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
                 }
@@ -289,6 +346,149 @@ public class StubWebActivity extends Activity {
         webView.loadUrl(entryUrl);
     }
 
+    private void indexAssets(String dir) {
+        try {
+            String[] children = getAssets().list(dir);
+            if (children == null || children.length == 0) {
+                if (dir.startsWith("www/")) {
+                    String rel = dir.substring(4);
+                    exactAssetPaths.add(rel);
+                    assetPathIndex.put(rel.toLowerCase(Locale.US), rel);
+                }
+                return;
+            }
+            for (String child : children) {
+                indexAssets(dir + "/" + child);
+            }
+        } catch (IOException ignored) {}
+    }
+
+    private WebResourceResponse serveLocalAsset(Uri url) {
+        String rawPath = url.getPath();
+        if (rawPath == null) rawPath = "/";
+        try {
+            rawPath = URLDecoder.decode(rawPath, "UTF-8");
+        } catch (Exception ignored) {}
+        while (rawPath.startsWith("/")) rawPath = rawPath.substring(1);
+        if (rawPath.isEmpty()) rawPath = "index.html";
+
+        String resolved = null;
+        if (exactAssetPaths.contains(rawPath)) {
+            resolved = rawPath;
+        } else {
+            String lowerMatch = assetPathIndex.get(rawPath.toLowerCase(Locale.US));
+            if (lowerMatch != null) {
+                resolved = lowerMatch;
+            } else {
+                String lastSeg = rawPath.contains("/") ? rawPath.substring(rawPath.lastIndexOf('/') + 1) : rawPath;
+                if (!lastSeg.contains(".")) {
+                    resolved = "index.html";
+                }
+            }
+        }
+
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Access-Control-Allow-Origin", "*");
+        headers.put("Cache-Control", "no-cache");
+
+        if (resolved == null) {
+            return new WebResourceResponse(
+                "text/plain",
+                "UTF-8",
+                404,
+                "Not Found",
+                headers,
+                new ByteArrayInputStream(new byte[0])
+            );
+        }
+
+        byte[] data = readAssetBytes("www/" + resolved);
+        if (data == null) {
+            return new WebResourceResponse(
+                "text/plain",
+                "UTF-8",
+                404,
+                "Not Found",
+                headers,
+                new ByteArrayInputStream(new byte[0])
+            );
+        }
+
+        String mime = guessMime(resolved);
+        String encoding = isTextMime(mime) ? "UTF-8" : null;
+        return new WebResourceResponse(
+            mime,
+            encoding,
+            200,
+            "OK",
+            headers,
+            new ByteArrayInputStream(data)
+        );
+    }
+
+    private byte[] readAssetBytes(String path) {
+        try (InputStream is = getAssets().open(path)) {
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = is.read(buf)) != -1) baos.write(buf, 0, n);
+            return baos.toByteArray();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String guessMime(String path) {
+        String lower = path.toLowerCase(Locale.US);
+        if (lower.endsWith(".html") || lower.endsWith(".htm")) return "text/html";
+        if (lower.endsWith(".js") || lower.endsWith(".mjs") || lower.endsWith(".cjs")) return "application/javascript";
+        if (lower.endsWith(".css")) return "text/css";
+        if (lower.endsWith(".json") || lower.endsWith(".webmanifest")) return "application/json";
+        if (lower.endsWith(".ts") || lower.endsWith(".tsx") || lower.endsWith(".jsx")) return "text/plain";
+        if (lower.endsWith(".svg")) return "image/svg+xml";
+        if (lower.endsWith(".png")) return "image/png";
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+        if (lower.endsWith(".gif")) return "image/gif";
+        if (lower.endsWith(".webp")) return "image/webp";
+        if (lower.endsWith(".ico")) return "image/x-icon";
+        if (lower.endsWith(".woff2")) return "font/woff2";
+        if (lower.endsWith(".woff")) return "font/woff";
+        if (lower.endsWith(".ttf")) return "font/ttf";
+        if (lower.endsWith(".wasm")) return "application/wasm";
+        if (lower.endsWith(".mp3")) return "audio/mpeg";
+        if (lower.endsWith(".wav")) return "audio/wav";
+        if (lower.endsWith(".mp4")) return "video/mp4";
+        if (lower.endsWith(".txt")) return "text/plain";
+        return "application/octet-stream";
+    }
+
+    private boolean isTextMime(String mime) {
+        return mime.startsWith("text/") ||
+            "application/javascript".equals(mime) ||
+            "application/json".equals(mime) ||
+            "image/svg+xml".equals(mime);
+    }
+
+    private void requestConfiguredPermissions() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
+        List<String> needed = new ArrayList<>();
+        if (permLocation) needed.add(Manifest.permission.ACCESS_FINE_LOCATION);
+        if (permCamera) needed.add(Manifest.permission.CAMERA);
+        if (permMicrophone) needed.add(Manifest.permission.RECORD_AUDIO);
+        if (permNotifications && Build.VERSION.SDK_INT >= 33) {
+            needed.add("android.permission.POST_NOTIFICATIONS");
+        }
+        List<String> missing = new ArrayList<>();
+        for (String perm : needed) {
+            if (checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) {
+                missing.add(perm);
+            }
+        }
+        if (!missing.isEmpty()) {
+            requestPermissions(missing.toArray(new String[0]), RUNTIME_PERM_REQUEST);
+        }
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (requestCode == FILE_CHOOSER_REQUEST && fileUploadCallback != null) {
@@ -309,14 +509,6 @@ public class StubWebActivity extends Activity {
         }
     }
 
-    @Override
-    protected void onDestroy() {
-        if (localServer != null) {
-            localServer.stopServer();
-        }
-        super.onDestroy();
-    }
-
     private void loadConfig() {
         try {
             InputStream is = getAssets().open("apkforge_config.json");
@@ -329,7 +521,7 @@ public class StubWebActivity extends Activity {
             appName = obj.optString("appName", appName);
             sourceType = obj.optString("sourceType", sourceType);
             entryUrl = obj.optString("websiteUrl", entryUrl);
-            if (!entryUrl.startsWith("http://") && !entryUrl.startsWith("https://")) {
+            if ("WEB_URL".equals(sourceType) && !entryUrl.startsWith("http://") && !entryUrl.startsWith("https://")) {
                 entryUrl = "https://" + entryUrl;
             }
             accentHex = obj.optString("accentHex", accentHex);
@@ -347,6 +539,9 @@ public class StubWebActivity extends Activity {
             fullscreenMode = obj.optBoolean("fullscreenMode", fullscreenMode);
             showProgressBar = obj.optBoolean("showProgressBar", showProgressBar);
             permLocation = obj.optBoolean("permLocation", permLocation);
+            permCamera = obj.optBoolean("permCamera", permCamera);
+            permMicrophone = obj.optBoolean("permMicrophone", permMicrophone);
+            permNotifications = obj.optBoolean("permNotifications", permNotifications);
             customUserAgent = obj.optString("customUserAgent", "");
             customJs = obj.optString("customJsInjection", "");
 
@@ -359,118 +554,7 @@ public class StubWebActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
-    private void startLocalServer() {
-        try {
-            localServer = new LocalAssetServer(getAssets());
-            int port = localServer.startServer();
-            entryUrl = "http://127.0.0.1:" + port + "/index.html";
-        } catch (Exception e) {
-            entryUrl = "file:///android_asset/www/index.html";
-        }
-    }
-
     private static String escapeHtml(String s) {
         return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
-    }
-
-    private static class LocalAssetServer extends Thread {
-        private final AssetManager assets;
-        private ServerSocket serverSocket;
-        private volatile boolean running = true;
-
-        LocalAssetServer(AssetManager assets) {
-            this.assets = assets;
-        }
-
-        int startServer() throws IOException {
-            serverSocket = new ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"));
-            int port = serverSocket.getLocalPort();
-            start();
-            return port;
-        }
-
-        void stopServer() {
-            running = false;
-            try {
-                if (serverSocket != null) serverSocket.close();
-            } catch (Exception ignored) {}
-        }
-
-        @Override
-        public void run() {
-            while (running && serverSocket != null && !serverSocket.isClosed()) {
-                try {
-                    Socket client = serverSocket.accept();
-                    handleClient(client);
-                } catch (Exception ignored) {}
-            }
-        }
-
-        private void handleClient(Socket socket) {
-            try {
-                BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8)
-                );
-                String requestLine = reader.readLine();
-                if (requestLine == null) {
-                    socket.close();
-                    return;
-                }
-                String[] parts = requestLine.split(" ");
-                String rawPath = parts.length >= 2 ? parts[1] : "/";
-                int q = rawPath.indexOf('?');
-                if (q >= 0) rawPath = rawPath.substring(0, q);
-                if ("/".equals(rawPath) || rawPath.isEmpty()) rawPath = "/index.html";
-                String assetPath = "www" + rawPath;
-
-                byte[] body = readAsset(assetPath);
-                if (body == null) {
-                    assetPath = "www/index.html";
-                    body = readAsset(assetPath);
-                }
-                if (body == null) {
-                    body = "<h1>Not Found</h1>".getBytes(StandardCharsets.UTF_8);
-                }
-
-                String mime = guessMime(assetPath);
-                OutputStream out = socket.getOutputStream();
-                String headers = "HTTP/1.1 200 OK\r\n" +
-                    "Content-Type: " + mime + "\r\n" +
-                    "Content-Length: " + body.length + "\r\n" +
-                    "Access-Control-Allow-Origin: *\r\n" +
-                    "Connection: close\r\n\r\n";
-                out.write(headers.getBytes(StandardCharsets.US_ASCII));
-                out.write(body);
-                out.flush();
-                socket.close();
-            } catch (Exception ignored) {}
-        }
-
-        private byte[] readAsset(String path) {
-            try (InputStream is = assets.open(path)) {
-                ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = is.read(buf)) != -1) baos.write(buf, 0, n);
-                return baos.toByteArray();
-            } catch (Exception e) {
-                return null;
-            }
-        }
-
-        private String guessMime(String path) {
-            String lower = path.toLowerCase();
-            if (lower.endsWith(".html")) return "text/html; charset=utf-8";
-            if (lower.endsWith(".js") || lower.endsWith(".mjs")) return "application/javascript; charset=utf-8";
-            if (lower.endsWith(".css")) return "text/css; charset=utf-8";
-            if (lower.endsWith(".json")) return "application/json; charset=utf-8";
-            if (lower.endsWith(".svg")) return "image/svg+xml";
-            if (lower.endsWith(".png")) return "image/png";
-            if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
-            if (lower.endsWith(".webp")) return "image/webp";
-            if (lower.endsWith(".woff2")) return "font/woff2";
-            if (lower.endsWith(".wasm")) return "application/wasm";
-            return "application/octet-stream";
-        }
     }
 }

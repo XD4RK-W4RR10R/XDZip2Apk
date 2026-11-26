@@ -6,6 +6,13 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.webkit.ConsoleMessage
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.animation.animateColorAsState
@@ -32,18 +39,22 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -52,11 +63,15 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -65,6 +80,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.generator.WebBundlePreparer
 import com.example.data.model.AppBuildConfig
 import com.example.data.model.BuildPushProgress
 import com.example.data.model.SourceType
@@ -77,6 +93,10 @@ import com.example.ui.theme.ForgeEmeraldContainer
 import com.example.ui.theme.ForgeIndigo
 import com.example.ui.theme.ForgeIndigoContainer
 import com.example.ui.theme.JetBrainsMonoFamily
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
+import java.net.URLDecoder
 
 @Composable
 fun ForgeSectionCard(
@@ -173,12 +193,44 @@ fun BuildStatusPill(
 
 private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
+private const val PREVIEW_HOST = "preview.xdaistudio.local"
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun WebPreviewDialog(
     config: AppBuildConfig,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
+    var preparedAssets by remember(config) { mutableStateOf<Map<String, ByteArray>?>(null) }
+    var prepError by remember(config) { mutableStateOf<String?>(null) }
+    var pageProgress by remember { mutableIntStateOf(0) }
+    var consoleError by remember { mutableStateOf<String?>(null) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    LaunchedEffect(config) {
+        consoleError = null
+        prepError = null
+        if (config.sourceType == SourceType.WEB_URL) {
+            preparedAssets = emptyMap()
+        } else {
+            preparedAssets = null
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    WebBundlePreparer.prepareWebAssetsForRuntime(context, config)
+                }
+            }.onSuccess { assets ->
+                preparedAssets = assets
+                if (assets.isEmpty()) {
+                    prepError = "No index.html or web files found inside bundle."
+                }
+            }.onFailure { err ->
+                prepError = err.localizedMessage ?: "Failed to prepare bundle for preview"
+                preparedAssets = emptyMap()
+            }
+        }
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -186,7 +238,7 @@ fun WebPreviewDialog(
         Surface(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(16.dp),
+                .padding(12.dp),
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
@@ -196,13 +248,13 @@ fun WebPreviewDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = config.appName.ifBlank { "WebView Preview" },
+                            text = config.appName.ifBlank { "XD AI Studio Preview" },
                             style = MaterialTheme.typography.titleMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -210,14 +262,24 @@ fun WebPreviewDialog(
                         Text(
                             text = when (config.sourceType) {
                                 SourceType.WEB_URL -> config.websiteUrl
-                                SourceType.HTML_CODE -> "Inline HTML Preview"
-                                SourceType.PROJECT_ZIP -> "ZIP Bundle (${config.zipFileName})"
+                                SourceType.HTML_CODE -> "Inline HTML Live Preview"
+                                SourceType.PROJECT_ZIP -> if (config.zipIsNodeProject) {
+                                    "AI Studio / React ZIP (${config.zipEntryCount} files)"
+                                } else {
+                                    "ZIP Bundle (${config.zipFileName})"
+                                }
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                    IconButton(
+                        onClick = { webViewRef?.reload() },
+                        modifier = Modifier.testTag("reload_preview_button")
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Reload preview")
                     }
                     IconButton(
                         onClick = onDismiss,
@@ -227,45 +289,229 @@ fun WebPreviewDialog(
                     }
                 }
 
-                AndroidView(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    factory = { ctx ->
-                        WebView(ctx).apply {
-                            settings.javaScriptEnabled = config.jsEnabled
-                            settings.domStorageEnabled = config.domStorageEnabled
-                            settings.setSupportZoom(config.zoomEnabled)
-                            settings.builtInZoomControls = config.zoomEnabled
-                            settings.displayZoomControls = false
-                            webViewClient = WebViewClient()
+                if (pageProgress in 1..99) {
+                    LinearProgressIndicator(
+                        progress = { pageProgress / 100f },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                    )
+                }
 
-                            when (config.sourceType) {
-                                SourceType.WEB_URL -> {
-                                    val raw = config.websiteUrl.trim()
-                                    val url = if (raw.startsWith("http://") || raw.startsWith("https://")) {
-                                        raw
-                                    } else {
-                                        "https://$raw"
-                                    }
-                                    loadUrl(url)
+                val assets = preparedAssets
+                if (assets == null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator()
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = "Preparing Live Runtime...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else if (prepError != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = prepError.orEmpty(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                } else {
+                    val lowerKeyMap = remember(assets) {
+                        assets.keys.associateBy { it.lowercase() }
+                    }
+                    AndroidView(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                webViewRef = this
+                                settings.javaScriptEnabled = config.jsEnabled
+                                settings.domStorageEnabled = config.domStorageEnabled
+                                settings.databaseEnabled = config.domStorageEnabled
+                                settings.allowFileAccess = config.allowFileAccess
+                                settings.allowContentAccess = true
+                                settings.mediaPlaybackRequiresUserGesture = false
+                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                                settings.setSupportZoom(config.zoomEnabled)
+                                settings.builtInZoomControls = config.zoomEnabled
+                                settings.displayZoomControls = false
+                                if (config.customUserAgent.isNotBlank()) {
+                                    settings.userAgentString = config.customUserAgent
                                 }
-                                SourceType.HTML_CODE, SourceType.PROJECT_ZIP -> {
-                                    loadDataWithBaseURL(
-                                        null,
-                                        config.htmlContent.ifBlank { AppBuildConfig.DEFAULT_HTML_TEMPLATE },
-                                        "text/html",
-                                        "UTF-8",
-                                        null
-                                    )
+
+                                webChromeClient = object : WebChromeClient() {
+                                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                        pageProgress = newProgress
+                                    }
+
+                                    override fun onConsoleMessage(msg: ConsoleMessage?): Boolean {
+                                        if (msg?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                                            consoleError = msg.message()
+                                        }
+                                        return super.onConsoleMessage(msg)
+                                    }
+
+                                    override fun onPermissionRequest(request: PermissionRequest?) {
+                                        request?.grant(request.resources)
+                                    }
+
+                                    override fun onGeolocationPermissionsShowPrompt(
+                                        origin: String?,
+                                        callback: GeolocationPermissions.Callback?
+                                    ) {
+                                        callback?.invoke(origin, true, false)
+                                    }
+                                }
+
+                                webViewClient = object : WebViewClient() {
+                                    override fun shouldInterceptRequest(
+                                        view: WebView?,
+                                        request: WebResourceRequest?
+                                    ): WebResourceResponse? {
+                                        val url = request?.url ?: return null
+                                        if (!PREVIEW_HOST.equals(url.host, ignoreCase = true)) {
+                                            return null
+                                        }
+                                        val decoded = runCatching {
+                                            URLDecoder.decode(url.path ?: "/", "UTF-8")
+                                        }.getOrElse { url.path ?: "/" }
+                                        var relPath = decoded.trimStart('/')
+                                        if (relPath.isBlank()) relPath = "index.html"
+
+                                        val matchedKey = when {
+                                            assets.containsKey(relPath) -> relPath
+                                            lowerKeyMap.containsKey(relPath.lowercase()) -> lowerKeyMap[relPath.lowercase()]
+                                            !relPath.substringAfterLast('/').contains('.') -> "index.html"
+                                            else -> null
+                                        } ?: return WebResourceResponse(
+                                            "text/plain",
+                                            "UTF-8",
+                                            404,
+                                            "Not Found",
+                                            mapOf("Access-Control-Allow-Origin" to "*"),
+                                            ByteArrayInputStream(ByteArray(0))
+                                        )
+
+                                        val bytes = assets[matchedKey] ?: return null
+                                        val mime = guessWebMimeType(matchedKey)
+                                        val encoding = if (isTextWebMime(mime)) "UTF-8" else null
+                                        return WebResourceResponse(
+                                            mime,
+                                            encoding,
+                                            200,
+                                            "OK",
+                                            mapOf(
+                                                "Access-Control-Allow-Origin" to "*",
+                                                "Cache-Control" to "no-cache"
+                                            ),
+                                            ByteArrayInputStream(bytes)
+                                        )
+                                    }
+
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        super.onPageFinished(view, url)
+                                        if (config.customJsInjection.isNotBlank()) {
+                                            view?.evaluateJavascript(config.customJsInjection, null)
+                                        }
+                                    }
+                                }
+
+                                when (config.sourceType) {
+                                    SourceType.WEB_URL -> {
+                                        val raw = config.websiteUrl.trim()
+                                        val targetUrl = if (raw.startsWith("http://") || raw.startsWith("https://")) {
+                                            raw
+                                        } else {
+                                            "https://$raw"
+                                        }
+                                        loadUrl(targetUrl)
+                                    }
+                                    SourceType.HTML_CODE, SourceType.PROJECT_ZIP -> {
+                                        loadUrl("https://$PREVIEW_HOST/index.html")
+                                    }
                                 }
                             }
                         }
+                    )
+                }
+
+                if (!consoleError.isNullOrBlank()) {
+                    Surface(
+                        color = ForgeCoralContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = consoleError.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ForgeCoral,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { consoleError = null },
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Dismiss error", tint = ForgeCoral, modifier = Modifier.size(16.dp))
+                            }
+                        }
                     }
-                )
+                }
             }
         }
     }
+}
+
+private fun guessWebMimeType(path: String): String {
+    val clean = path.lowercase()
+    return when {
+        clean.endsWith(".html") || clean.endsWith(".htm") -> "text/html"
+        clean.endsWith(".js") || clean.endsWith(".mjs") || clean.endsWith(".cjs") -> "application/javascript"
+        clean.endsWith(".ts") || clean.endsWith(".tsx") || clean.endsWith(".jsx") -> "text/plain"
+        clean.endsWith(".css") -> "text/css"
+        clean.endsWith(".json") || clean.endsWith(".webmanifest") -> "application/json"
+        clean.endsWith(".svg") -> "image/svg+xml"
+        clean.endsWith(".png") -> "image/png"
+        clean.endsWith(".jpg") || clean.endsWith(".jpeg") -> "image/jpeg"
+        clean.endsWith(".webp") -> "image/webp"
+        clean.endsWith(".gif") -> "image/gif"
+        clean.endsWith(".ico") -> "image/x-icon"
+        clean.endsWith(".woff2") -> "font/woff2"
+        clean.endsWith(".woff") -> "font/woff"
+        clean.endsWith(".ttf") -> "font/ttf"
+        clean.endsWith(".mp3") -> "audio/mpeg"
+        clean.endsWith(".wav") -> "audio/wav"
+        clean.endsWith(".mp4") -> "video/mp4"
+        else -> "application/octet-stream"
+    }
+}
+
+private fun isTextWebMime(mime: String): Boolean {
+    return mime.startsWith("text/") ||
+        mime == "application/javascript" ||
+        mime == "application/json" ||
+        mime == "image/svg+xml"
 }
 
 @Composable
@@ -517,6 +763,8 @@ fun formatFileSize(bytes: Long): String {
 fun InstantApkResultDialog(
     result: com.example.data.generator.LocalApkBuildResult?,
     onSaveAs: () -> Unit,
+    onShareApk: () -> Unit,
+    onViewBuilds: () -> Unit,
     onDismiss: () -> Unit
 ) {
     if (result == null) return
@@ -623,13 +871,44 @@ fun InstantApkResultDialog(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Save As")
                     }
-                    Button(
+                    OutlinedButton(
+                        onClick = onShareApk,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("share_instant_apk_btn")
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Share")
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
                         onClick = onDismiss,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("close_instant_apk_dialog_btn")
                     ) {
                         Text("Done")
+                    }
+                    Button(
+                        onClick = {
+                            onDismiss()
+                            onViewBuilds()
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("view_in_builds_btn")
+                    ) {
+                        Icon(Icons.Rounded.Build, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Builds")
                     }
                 }
             }

@@ -1,5 +1,6 @@
 package com.example.data.generator
 
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -10,11 +11,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import android.content.ContentValues
 import com.example.data.model.AppBuildConfig
 import com.example.data.model.SourceType
 import org.json.JSONObject
-import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -29,6 +28,7 @@ data class LocalApkBuildResult(
     val fileName: String,
     val fileSizeBytes: Long,
     val savedLocationLabel: String,
+    val localApkPath: String,
     val apkBytes: ByteArray,
     val packageName: String,
     val warnings: List<String> = emptyList()
@@ -36,8 +36,8 @@ data class LocalApkBuildResult(
 
 /**
  * Generates a real, signed, installable Android APK directly on-device without requiring
- * GitHub or any external server. Packages URL, HTML, or Web ZIP assets alongside runtime config,
- * custom icon, and patched binary AndroidManifest.xml + resources.arsc, then signs with APK v2.
+ * GitHub or any external server. Packages URL, HTML, or Web/AI Studio ZIP assets alongside
+ * runtime config, custom icon, auto-detected permissions, and patched binary AndroidManifest.xml + resources.arsc.
  */
 object OnDeviceApkBuilder {
 
@@ -48,12 +48,34 @@ object OnDeviceApkBuilder {
 
     fun buildInstantApk(context: Context, config: AppBuildConfig): LocalApkBuildResult {
         val pkg = AndroidProjectGenerator.sanitizePackageName(config.packageName)
-        val appLabel = config.appName.trim().ifEmpty { "APK Forge App" }
+        val appLabel = config.appName.trim().ifEmpty { "XD AI App" }
         val versionName = config.versionName.trim().ifEmpty { "1.0.0" }
         val warnings = mutableListOf<String>()
 
-        if (config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNodeProject) {
-            warnings += "Note: Uncompiled Node/Vite TSX source detected. Static web assets were bundled; for full npm/Vite compilation use GitHub Build."
+        if (config.sourceType == SourceType.PROJECT_ZIP && config.zipFileUriString.isNotBlank()) {
+            val prebuiltApkBytes = extractPrebuiltApkFromZip(context, config.zipFileUriString)
+            if (prebuiltApkBytes != null) {
+                val resignedBytes = stripSignaturesAndResignApk(prebuiltApkBytes, appLabel)
+                val fileName = "${config.safeSlug}-v${versionName.replace(Regex("[^a-zA-Z0-9._-]"), "_")}-signed.apk"
+                val internalPath = saveInternalBuildCopy(context, fileName, resignedBytes)
+                val savedLabel = saveApkToDownloads(context, fileName, resignedBytes)
+                warnings += "Pre-built native APK extracted from ZIP and auto-signed on-device (APK Signature Scheme v2)."
+                return LocalApkBuildResult(
+                    fileName = fileName,
+                    fileSizeBytes = resignedBytes.size.toLong(),
+                    savedLocationLabel = savedLabel,
+                    localApkPath = internalPath,
+                    apkBytes = resignedBytes,
+                    packageName = pkg,
+                    warnings = warnings
+                )
+            }
+            if (config.zipIsNativeAndroid) {
+                throw IllegalStateException(
+                    "Native Android Kotlin/Gradle source detected (${config.zipFileName}). " +
+                        "Android Gradle/Kotlin compilation requires Cloud Build: tap 'Build Native APK & Publish GitHub Release' below to compile an auto-signed native APK & AAB."
+                )
+            }
         }
 
         val stubEntries = readStubEntries(context)
@@ -64,18 +86,23 @@ object OnDeviceApkBuilder {
         val classesDex = stubEntries["classes.dex"]
             ?: error("Missing classes.dex in stub template")
 
+        val enabledPermissions = buildEnabledPermissionsSet(config)
         val patchedManifest = patchBinaryManifest(
             manifestBytes = rawManifest,
             newPackage = pkg,
             newLabel = appLabel,
             newVersionName = versionName,
-            newVersionCode = config.versionCode
+            newVersionCode = config.versionCode,
+            enabledPermissions = enabledPermissions
         )
         val patchedArsc = patchResourcesArscPackage(rawArsc, pkg)
         val iconPng = buildIconPngBytes(context, config)
         val configJsonBytes = buildConfigJson(config, appLabel).toByteArray(Charsets.UTF_8)
 
-        val wwwEntries = buildWwwEntries(context, config)
+        val wwwMap = WebBundlePreparer.prepareWebAssetsForRuntime(context, config)
+        if (config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNodeProject) {
+            warnings += "AI Studio / React TypeScript bundle compiled with embedded runtime loader (requires internet on first launch for CDN dependencies)."
+        }
 
         // Package unsigned APK with 4-byte aligned STORED resources.arsc (required on Android 11+ R+)
         val unsignedBytes = ByteArrayOutputStream().use { baos ->
@@ -91,8 +118,11 @@ object OnDeviceApkBuilder {
                 // 5. Runtime configuration
                 writeDeflatedEntry(zos, "assets/apkforge_config.json", configJsonBytes)
                 // 6. Web / HTML / ZIP contents
-                wwwEntries.forEach { (path, data) ->
-                    writeDeflatedEntry(zos, path, data)
+                wwwMap.forEach { (relPath, data) ->
+                    val clean = relPath.trimStart('/')
+                    if (clean.isNotBlank()) {
+                        writeDeflatedEntry(zos, "assets/www/$clean", data)
+                    }
                 }
             }
             baos.toByteArray()
@@ -102,16 +132,101 @@ object OnDeviceApkBuilder {
         val signedBytes = ApkSigner.signApkV2(unsignedBytes, privateKey, cert)
 
         val fileName = "${config.safeSlug}-v${versionName.replace(Regex("[^a-zA-Z0-9._-]"), "_")}.apk"
+        val internalPath = saveInternalBuildCopy(context, fileName, signedBytes)
         val savedLabel = saveApkToDownloads(context, fileName, signedBytes)
 
         return LocalApkBuildResult(
             fileName = fileName,
             fileSizeBytes = signedBytes.size.toLong(),
             savedLocationLabel = savedLabel,
+            localApkPath = internalPath,
             apkBytes = signedBytes,
             packageName = pkg,
             warnings = warnings
         )
+    }
+
+    private fun extractPrebuiltApkFromZip(context: Context, uriString: String): ByteArray? {
+        return runCatching {
+            val uri = Uri.parse(uriString)
+            val stream = if (uri.scheme == "file" && uri.path != null) {
+                File(uri.path!!).inputStream()
+            } else {
+                context.contentResolver.openInputStream(uri)
+            }
+            var bestApk: ByteArray? = null
+            stream?.use { input ->
+                ZipInputStream(input).use { zis ->
+                    var entry: ZipEntry? = zis.nextEntry
+                    while (entry != null) {
+                        val name = entry.name.trimStart('/')
+                        if (!entry.isDirectory && name.endsWith(".apk", ignoreCase = true) && !name.startsWith("__MACOSX")) {
+                            val bytes = zis.readBytes()
+                            if (bytes.size > 10_000 && (bestApk == null || bytes.size > bestApk!!.size)) {
+                                bestApk = bytes
+                            }
+                        }
+                        zis.closeEntry()
+                        entry = zis.nextEntry
+                    }
+                }
+            }
+            bestApk
+        }.getOrNull()
+    }
+
+    private fun stripSignaturesAndResignApk(rawApkBytes: ByteArray, signerLabel: String): ByteArray {
+        val cleanedUnsigned = ByteArrayOutputStream().use { baos ->
+            ZipOutputStream(baos).use { zos ->
+                ZipInputStream(rawApkBytes.inputStream()).use { zis ->
+                    var entry: ZipEntry? = zis.nextEntry
+                    while (entry != null) {
+                        val name = entry.name
+                        val isOldSig = name.startsWith("META-INF/") &&
+                            (name.endsWith(".SF", ignoreCase = true) ||
+                                name.endsWith(".RSA", ignoreCase = true) ||
+                                name.endsWith(".DSA", ignoreCase = true) ||
+                                name.endsWith(".EC", ignoreCase = true) ||
+                                name.equals("META-INF/MANIFEST.MF", ignoreCase = true))
+                        if (!entry.isDirectory && !isOldSig) {
+                            val data = zis.readBytes()
+                            if (entry.method == ZipEntry.STORED) {
+                                writeStoredAlignedEntry(zos, name, data, currentStream = baos)
+                            } else {
+                                writeDeflatedEntry(zos, name, data)
+                            }
+                        }
+                        zis.closeEntry()
+                        entry = zis.nextEntry
+                    }
+                }
+            }
+            baos.toByteArray()
+        }
+        val (privateKey, cert) = ApkSigner.generateSelfSignedKeyAndCert(signerLabel)
+        return ApkSigner.signApkV2(cleanedUnsigned, privateKey, cert)
+    }
+
+    fun buildEnabledPermissionsSet(config: AppBuildConfig): Set<String> = buildSet {
+        add("android.permission.INTERNET")
+        add("android.permission.ACCESS_NETWORK_STATE")
+        if (config.permLocation) {
+            add("android.permission.ACCESS_COARSE_LOCATION")
+            add("android.permission.ACCESS_FINE_LOCATION")
+        }
+        if (config.permCamera) {
+            add("android.permission.CAMERA")
+        }
+        if (config.permMicrophone) {
+            add("android.permission.RECORD_AUDIO")
+            add("android.permission.MODIFY_AUDIO_SETTINGS")
+        }
+        if (config.permVibrate) {
+            add("android.permission.VIBRATE")
+        }
+        if (config.permNotifications) {
+            add("android.permission.POST_NOTIFICATIONS")
+        }
     }
 
     private fun readStubEntries(context: Context): Map<String, ByteArray> {
@@ -151,83 +266,26 @@ object OnDeviceApkBuilder {
             put("fullscreenMode", config.fullscreenMode)
             put("showProgressBar", config.showProgressBar)
             put("permLocation", config.permLocation)
+            put("permCamera", config.permCamera)
+            put("permMicrophone", config.permMicrophone)
+            put("permNotifications", config.permNotifications)
             put("customUserAgent", config.customUserAgent)
             put("customJsInjection", config.customJsInjection)
             put("orientation", config.orientation.name)
         }.toString()
     }
 
-    private fun buildWwwEntries(context: Context, config: AppBuildConfig): List<Pair<String, ByteArray>> {
-        return when (config.sourceType) {
-            SourceType.WEB_URL -> emptyList()
-            SourceType.HTML_CODE -> {
-                val html = config.htmlContent.ifBlank { AppBuildConfig.DEFAULT_HTML_TEMPLATE }
-                listOf("assets/www/index.html" to html.toByteArray(Charsets.UTF_8))
-            }
-            SourceType.PROJECT_ZIP -> {
-                val extracted = mutableListOf<Pair<String, ByteArray>>()
-                if (config.zipFileUriString.isNotBlank()) {
-                    runCatching {
-                        val rawEntries = mutableListOf<Pair<String, ByteArray>>()
-                        context.contentResolver.openInputStream(Uri.parse(config.zipFileUriString))?.use { stream ->
-                            ZipInputStream(stream).use { zis ->
-                                var entry: ZipEntry? = zis.nextEntry
-                                while (entry != null && rawEntries.size < 140) {
-                                    val name = entry.name.trimStart('/')
-                                    if (!entry.isDirectory && !name.contains("..") &&
-                                        !name.startsWith("__MACOSX") && !name.contains("node_modules/")
-                                    ) {
-                                        val bytes = zis.readBytes()
-                                        if (bytes.size <= 2 * 1024 * 1024) {
-                                            rawEntries += name to bytes
-                                        }
-                                    }
-                                    zis.closeEntry()
-                                    entry = zis.nextEntry
-                                }
-                            }
-                        }
-                        val distAnchor = rawEntries.firstOrNull {
-                            it.first.endsWith("dist/index.html", ignoreCase = true) ||
-                                it.first.endsWith("build/index.html", ignoreCase = true)
-                        }?.first
-                        val fallbackAnchor = rawEntries.firstOrNull {
-                            it.first.endsWith("index.html", ignoreCase = true)
-                        }?.first
-                        val anchor = distAnchor ?: fallbackAnchor
-                        val stripPrefix = if (anchor != null && anchor.contains('/')) {
-                            anchor.substringBeforeLast('/') + "/"
-                        } else {
-                            ""
-                        }
-                        rawEntries.forEach { (rawName, bytes) ->
-                            val rel = if (stripPrefix.isNotEmpty() && rawName.startsWith(stripPrefix)) {
-                                rawName.removePrefix(stripPrefix)
-                            } else if (stripPrefix.isEmpty()) {
-                                rawName
-                            } else {
-                                return@forEach
-                            }
-                            if (rel.isNotBlank()) {
-                                extracted += "assets/www/$rel" to bytes
-                            }
-                        }
-                    }
-                }
-                if (extracted.isEmpty()) {
-                    listOf("assets/www/index.html" to AppBuildConfig.DEFAULT_HTML_TEMPLATE.toByteArray(Charsets.UTF_8))
-                } else {
-                    extracted
-                }
-            }
-        }
-    }
-
     private fun buildIconPngBytes(context: Context, config: AppBuildConfig): ByteArray {
         if (config.iconUriString.isNotBlank()) {
             runCatching {
-                context.contentResolver.openInputStream(Uri.parse(config.iconUriString))?.use { stream ->
-                    val bmp = BitmapFactory.decodeStream(stream)
+                val uri = Uri.parse(config.iconUriString)
+                val stream = if (uri.scheme == "file" && uri.path != null) {
+                    File(uri.path!!).inputStream()
+                } else {
+                    context.contentResolver.openInputStream(uri)
+                }
+                stream?.use { input ->
+                    val bmp = BitmapFactory.decodeStream(input)
                     if (bmp != null) {
                         val scaled = Bitmap.createScaledBitmap(bmp, 192, 192, true)
                         return ByteArrayOutputStream().use { out ->
@@ -259,7 +317,7 @@ object OnDeviceApkBuilder {
             textAlign = Paint.Align.CENTER
             isFakeBoldText = true
         }
-        val letter = config.appName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "A"
+        val letter = config.appName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "X"
         val y = 96f - (textPaint.descent() + textPaint.ascent()) / 2f
         canvas.drawText(letter, 96f, y, textPaint)
         return ByteArrayOutputStream().use { out ->
@@ -271,14 +329,18 @@ object OnDeviceApkBuilder {
 
     /**
      * Rebuilds the AXML ResStringPool chunk with updated package, label, and versionName strings,
-     * and patches versionCode integer attribute in-place.
+     * patches versionCode integer attribute in-place, and prunes unused <uses-permission> elements.
      */
     fun patchBinaryManifest(
         manifestBytes: ByteArray,
         newPackage: String,
         newLabel: String,
         newVersionName: String,
-        newVersionCode: Int
+        newVersionCode: Int,
+        enabledPermissions: Set<String> = setOf(
+            "android.permission.INTERNET",
+            "android.permission.ACCESS_NETWORK_STATE"
+        )
     ): ByteArray {
         val buf = ByteBuffer.wrap(manifestBytes).order(ByteOrder.LITTLE_ENDIAN)
         val spOffset = 8
@@ -289,7 +351,6 @@ object OnDeviceApkBuilder {
         val isUtf8 = (flags and (1 shl 8)) != 0
         val stringsStart = buf.getInt(spOffset + 20)
 
-        // Read existing strings
         val strings = MutableList(stringCount) { "" }
         val poolDataBase = spOffset + stringsStart
         for (i in 0 until stringCount) {
@@ -308,18 +369,20 @@ object OnDeviceApkBuilder {
             }
         }
 
-        // Replace target strings
         var versionCodeNameIdx = -1
+        var usesPermTagIdx = -1
+        var nameAttrIdx = -1
         for (i in strings.indices) {
             when (strings[i]) {
                 STUB_PKG_PLACEHOLDER -> strings[i] = newPackage
                 STUB_LABEL_PLACEHOLDER -> strings[i] = newLabel
                 STUB_VERSION_PLACEHOLDER -> strings[i] = newVersionName
                 "versionCode" -> versionCodeNameIdx = i
+                "uses-permission" -> usesPermTagIdx = i
+                "name" -> nameAttrIdx = i
             }
         }
 
-        // Encode rebuilt StringPool (preserving UTF-16LE format)
         val rawStringsOut = ByteArrayOutputStream()
         val newOffsets = IntArray(stringCount)
         for (i in 0 until stringCount) {
@@ -349,32 +412,97 @@ object OnDeviceApkBuilder {
         val newSpSize = newStringsStart + newStringsBytes.size
 
         val spOut = ByteBuffer.allocate(newSpSize).order(ByteOrder.LITTLE_ENDIAN).apply {
-            putShort(0x0001) // RES_STRING_POOL_TYPE
+            putShort(0x0001)
             putShort(spHeaderSize.toShort())
             putInt(newSpSize)
             putInt(stringCount)
-            putInt(0) // styleCount
+            putInt(0)
             putInt(flags)
             putInt(newStringsStart)
-            putInt(0) // stylesStart
+            putInt(0)
             newOffsets.forEach { putInt(it) }
             put(newStringsBytes)
         }.array()
 
-        // Remaining chunks after StringPool (ResourceMap + XML nodes)
-        val tail = manifestBytes.copyOfRange(spOffset + spOldSize, manifestBytes.size)
+        val rawTail = manifestBytes.copyOfRange(spOffset + spOldSize, manifestBytes.size)
         if (versionCodeNameIdx >= 0) {
-            patchVersionCodeInXmlTail(tail, versionCodeNameIdx, newVersionCode)
+            patchVersionCodeInXmlTail(rawTail, versionCodeNameIdx, newVersionCode)
         }
+        val tail = filterPermissionsInXmlTail(
+            tail = rawTail,
+            strings = strings,
+            usesPermTagIdx = usesPermTagIdx,
+            nameAttrIdx = nameAttrIdx,
+            enabledPermissions = enabledPermissions
+        )
 
         val totalSize = 8 + spOut.size + tail.size
         val header = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).apply {
-            putShort(0x0003) // RES_XML_TYPE
+            putShort(0x0003)
             putShort(8)
             putInt(totalSize)
         }.array()
 
         return header + spOut + tail
+    }
+
+    private fun filterPermissionsInXmlTail(
+        tail: ByteArray,
+        strings: List<String>,
+        usesPermTagIdx: Int,
+        nameAttrIdx: Int,
+        enabledPermissions: Set<String>
+    ): ByteArray {
+        if (usesPermTagIdx < 0 || nameAttrIdx < 0) return tail
+        val buf = ByteBuffer.wrap(tail).order(ByteOrder.LITTLE_ENDIAN)
+        val out = ByteArrayOutputStream(tail.size)
+        var pos = 0
+        var skipNextEndElem = false
+
+        while (pos + 8 <= tail.size) {
+            val type = buf.getShort(pos).toInt() and 0xFFFF
+            val size = buf.getInt(pos + 4)
+            if (size <= 0 || pos + size > tail.size) {
+                out.write(tail, pos, tail.size - pos)
+                break
+            }
+
+            if (type == 0x0102 && pos + 36 <= tail.size) {
+                val elemNameIdx = buf.getInt(pos + 20)
+                if (elemNameIdx == usesPermTagIdx) {
+                    val attrCount = buf.getShort(pos + 28).toInt() and 0xFFFF
+                    val attrStart = pos + 36
+                    var permName: String? = null
+                    for (a in 0 until attrCount) {
+                        val attrOff = attrStart + a * 20
+                        if (attrOff + 20 > pos + size) break
+                        val aNameIdx = buf.getInt(attrOff + 4)
+                        val dataType = tail[attrOff + 15].toInt() and 0xFF
+                        val data = buf.getInt(attrOff + 16)
+                        if (aNameIdx == nameAttrIdx && dataType == 0x03 && data in strings.indices) {
+                            permName = strings[data]
+                            break
+                        }
+                    }
+                    if (permName != null && permName !in enabledPermissions) {
+                        skipNextEndElem = true
+                        pos += size
+                        continue
+                    }
+                }
+            } else if (type == 0x0103 && skipNextEndElem && pos + 24 <= tail.size) {
+                val elemNameIdx = buf.getInt(pos + 20)
+                if (elemNameIdx == usesPermTagIdx) {
+                    skipNextEndElem = false
+                    pos += size
+                    continue
+                }
+            }
+
+            out.write(tail, pos, size)
+            pos += size
+        }
+        return out.toByteArray()
     }
 
     private fun patchVersionCodeInXmlTail(tail: ByteArray, versionCodeNameIdx: Int, newVersionCode: Int) {
@@ -384,7 +512,7 @@ object OnDeviceApkBuilder {
             val type = buf.getShort(pos).toInt() and 0xFFFF
             val size = buf.getInt(pos + 4)
             if (size <= 0 || pos + size > tail.size) break
-            if (type == 0x0102 && pos + 36 <= tail.size) { // RES_XML_START_ELEMENT_TYPE
+            if (type == 0x0102 && pos + 36 <= tail.size) {
                 val attrCount = buf.getShort(pos + 28).toInt() and 0xFFFF
                 val attrStart = pos + 36
                 for (a in 0 until attrCount) {
@@ -464,19 +592,27 @@ object OnDeviceApkBuilder {
         zos.closeEntry()
     }
 
+    private fun saveInternalBuildCopy(context: Context, fileName: String, apkBytes: ByteArray): String {
+        val dir = File(context.filesDir, "builds")
+        dir.mkdirs()
+        val outFile = File(dir, fileName)
+        FileOutputStream(outFile).use { it.write(apkBytes) }
+        return outFile.absolutePath
+    }
+
     private fun saveApkToDownloads(context: Context, fileName: String, apkBytes: ByteArray): String {
         return runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, fileName)
                     put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive")
-                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/APKForge")
+                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/XD-AI-Studio")
                 }
                 val resolver = context.contentResolver
                 val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                 if (uri != null) {
                     resolver.openOutputStream(uri)?.use { it.write(apkBytes) }
-                    "Downloads/APKForge/$fileName"
+                    "Downloads/XD-AI-Studio/$fileName"
                 } else {
                     saveFallbackFile(context, fileName, apkBytes)
                 }
@@ -489,7 +625,7 @@ object OnDeviceApkBuilder {
     }
 
     private fun saveFallbackFile(context: Context, fileName: String, apkBytes: ByteArray): String {
-        val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir, "APKForge")
+        val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir, "XD-AI-Studio")
         dir.mkdirs()
         val outFile = File(dir, fileName)
         FileOutputStream(outFile).use { it.write(apkBytes) }
