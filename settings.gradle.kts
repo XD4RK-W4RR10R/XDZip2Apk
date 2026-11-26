@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "XD AI Studio"
+rootProject.name = "FloatDesk"
 
 include(":app")

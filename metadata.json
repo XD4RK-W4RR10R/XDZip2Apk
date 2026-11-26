@@ -1,6 +1,6 @@
 {
-  "name": "XD AI Studio",
-  "description": "XD AI Studio — Convert Website URLs, HTML, and AI Studio ZIP projects into signed Android APKs on-device or via GitHub Releases.",
+  "name": "FloatDesk",
+  "description": "Lightweight floating window utility with quick scratchpad notes, calculator, stopwatch/timer, and clipboard snippet saver.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

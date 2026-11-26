@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_apkforge_icon"
+        android:drawable="@drawable/ic_floatdesk_foreground_1795496947889"
         android:gravity="center" />
 </layer-list>

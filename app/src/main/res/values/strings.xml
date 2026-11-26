@@ -1,15 +1,32 @@
 <resources>
-    <string name="app_name">XD AI Studio</string>
-    <string name="nav_studio">Studio</string>
-    <string name="nav_builds">Builds</string>
-    <string name="nav_releases">Releases</string>
-    <string name="nav_github">Account</string>
-    <string name="hero_subtitle">Web, HTML &amp; AI Studio ZIP to Signed Android APK — Instant or GitHub Releases</string>
-    <string name="action_build_on_github">Build APK on GitHub</string>
-    <string name="action_preview_app">Preview WebView</string>
-    <string name="action_export_bundle">Export ZIP Bundle</string>
-    <string name="action_connect_github">Connect GitHub</string>
-    <string name="action_download_apk">Download APK</string>
-    <string name="action_open_release">Open Release</string>
-    <string name="github_token_hint">ghp_xxxxxxxxxxxxxxxxxxxx</string>
+    <string name="app_name">FloatDesk</string>
+    <string name="nav_control_hub">Control</string>
+    <string name="nav_workspace">Workspace</string>
+    <string name="nav_setup_guide">Setup</string>
+
+    <string name="overlay_notification_channel_name">FloatDesk Overlay</string>
+    <string name="overlay_notification_channel_desc">Keeps the lightweight floating window ready over other apps</string>
+    <string name="overlay_notification_title">FloatDesk is active</string>
+    <string name="overlay_notification_text_bubble">Floating bubble ready. Tap to expand or stop.</string>
+    <string name="overlay_notification_text_window">Floating window open over apps.</string>
+    <string name="overlay_action_open_window">Open Window</string>
+    <string name="overlay_action_minimize">Bubble</string>
+    <string name="overlay_action_stop">Stop</string>
+
+    <string name="timer_notification_title">FloatDesk Timer Done</string>
+    <string name="timer_notification_text">Your floating countdown timer has finished.</string>
+
+    <string name="cd_floating_bubble">FloatDesk floating bubble, tap to open window or drag to move</string>
+    <string name="cd_minimize_window">Minimize floating window to bubble</string>
+    <string name="cd_close_window">Close FloatDesk overlay</string>
+    <string name="cd_opacity_control">Adjust floating window opacity</string>
+    <string name="cd_snap_control">Snap floating window to screen edge</string>
+    <string name="cd_resize_handle">Drag to resize floating window</string>
+    <string name="cd_drag_window">Drag header to move floating window</string>
+    <string name="cd_copy_notes">Copy scratchpad notes</string>
+    <string name="cd_clear_notes">Clear scratchpad notes</string>
+    <string name="cd_copy_snippet">Tap to copy snippet</string>
+    <string name="cd_delete_snippet">Delete snippet</string>
+    <string name="cd_paste_clipboard">Paste from clipboard</string>
+    <string name="cd_keyboard_toggle">Toggle keyboard input mode</string>
 </resources>

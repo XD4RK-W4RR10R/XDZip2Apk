@@ -1,0 +1,125 @@
+name: Build & Release APK
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+
+      - name: Install Android SDK 36.1 & Build Tools
+        run: |
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          { yes || true; } | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36.1" "platforms;android-35" "build-tools;36.0.0" "platform-tools"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.3.1'
+
+
+      - name: Prepare Release Keystore
+        run: |
+          mkdir -p app
+          if [ ! -f app/release-keystore.jks ]; then
+            keytool -genkeypair -v \
+              -keystore app/release-keystore.jks \
+              -alias "upload" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "android" \
+              -keypass "android" \
+              -dname "CN=XDAIStudio, OU=Mobile, O=XDAIStudio, L=Cloud, ST=Cloud, C=US"
+          fi
+
+
+          if [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            keytool -genkeypair -noprompt -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          if [ -f app/release-keystore.jks ] && [ ! -f my-upload-key.jks ]; then
+            cp app/release-keystore.jks my-upload-key.jks
+          elif [ ! -f my-upload-key.jks ]; then
+            keytool -genkeypair -noprompt -keystore my-upload-key.jks -storepass "android" -alias "upload" -keypass "android" -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=XDAIStudio, OU=Mobile, O=XDAIStudio, C=US"
+          fi
+          echo "KEYSTORE_PATH=$GITHUB_WORKSPACE/my-upload-key.jks" >> "$GITHUB_ENV"
+          echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
+
+      - name: Build Android Package
+
+        env:
+          JAVA_TOOL_OPTIONS: "-Djava.awt.headless=true"
+
+        run: |
+          chmod +x ./gradlew 2>/dev/null || true
+          KS_PATH="$PWD/app/release-keystore.jks"
+          KS_PASS="${KEYSTORE_PASSWORD:-android}"
+          KS_ALIAS="${KEY_ALIAS:-upload}"
+          K_PASS="${KEY_PASSWORD:-android}"
+          if [ -f ./gradlew ]; then
+            ./gradlew assembleRelease --no-daemon --no-parallel --max-workers=2 --no-configuration-cache \
+              -Dkotlin.compiler.execution.strategy=in-process -Pksp.incremental=false \
+              -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Djava.awt.headless=true -Dfile.encoding=UTF-8" \
+              -Pandroid.injected.signing.store.file="$KS_PATH" \
+              -Pandroid.injected.signing.store.password="$KS_PASS" \
+              -Pandroid.injected.signing.key.alias="$KS_ALIAS" \
+              -Pandroid.injected.signing.key.password="$K_PASS"
+          else
+            gradle assembleRelease --no-daemon --no-parallel --max-workers=2 --no-configuration-cache \
+              -Dkotlin.compiler.execution.strategy=in-process -Pksp.incremental=false \
+              -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Djava.awt.headless=true -Dfile.encoding=UTF-8" \
+              -Pandroid.injected.signing.store.file="$KS_PATH" \
+              -Pandroid.injected.signing.store.password="$KS_PASS" \
+              -Pandroid.injected.signing.key.alias="$KS_ALIAS" \
+              -Pandroid.injected.signing.key.password="$K_PASS"
+          fi
+
+
+      - name: Collect & Ensure Auto-Signed Artifacts
+        run: |
+          mkdir -p release-dist
+          find . -path "*/build/outputs/apk/*.apk" -exec cp {} release-dist/ \; 2>/dev/null || true
+          find . -path "*/build/outputs/apk/*/*.apk" -exec cp {} release-dist/ \; 2>/dev/null || true
+          find . -path "*/build/outputs/bundle/*/*.aab" -exec cp {} release-dist/ \; 2>/dev/null || true
+          APKSIGNER="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)"
+          for apk in release-dist/*unsigned*.apk; do
+            [ -f "$apk" ] || continue
+            if [ -n "$APKSIGNER" ] && [ -f app/release-keystore.jks ]; then
+              signed="${apk/-unsigned/-signed}"
+              "$APKSIGNER" sign --ks app/release-keystore.jks --ks-key-alias "upload" --ks-pass "pass:android" --key-pass "pass:android" --out "$signed" "$apk" && rm -f "$apk"
+            fi
+          done
+          ls -lh release-dist/
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0-b${{ github.run_number }}
+          name: "FloatDesk 1.0.0 (Build #${{ github.run_number }})"
+          body: |
+            Automated Native Android build generated by **XD AI Studio** via GitHub Actions.
+            - **Package:** `com.aistudio.floatdesk.m7k2xp`
+            - **Target:** `Release APK`
+            - **Signing:** `Auto Keystore`
+          files: |
+            release-dist/*
