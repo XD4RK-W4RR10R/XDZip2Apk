@@ -247,6 +247,11 @@ class ExampleRobolectricTest {
             .bytes.toString(Charsets.UTF_8)
         assertTrue(stringsContent.contains("Turbo Calc Pro"))
 
+        val previewAssets = WebBundlePreparer.prepareWebAssetsForRuntime(context, config)
+        val previewHtml = previewAssets["index.html"]?.toString(Charsets.UTF_8).orEmpty()
+        assertTrue(previewHtml.contains("NATIVE ANDROID PROJECT"))
+        assertTrue(previewHtml.contains("Turbo Calc Pro"))
+
         // Verify raw native Kotlin source ZIP gives clear guidance if Instant Web mode is clicked
         var caughtGuidance = false
         try {

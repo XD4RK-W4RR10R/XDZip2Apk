@@ -180,25 +180,104 @@ object WebBundlePreparer {
                 it.equals("app/src/main/AndroidManifest.xml", ignoreCase = true)
         }
         if (isNativeAndroid && !normalized.containsKey("index.html")) {
-            val ktCount = normalized.keys.count { it.endsWith(".kt", true) || it.endsWith(".java", true) }
+            val ktEntries = normalized.filter { (k, _) -> k.endsWith(".kt", true) || k.endsWith(".java", true) }
+            val ktCount = ktEntries.size
             val xmlCount = normalized.keys.count { it.endsWith(".xml", true) }
-            val permsList = config.activePermissionLabels.joinToString(", ")
+            val permsList = config.activePermissionLabels
+
+            // Extract Activities & Composable screens from source
+            val activities = mutableSetOf<String>()
+            val composables = mutableSetOf<String>()
+            ktEntries.values.forEach { bytes ->
+                val src = bytes.toString(Charsets.UTF_8)
+                Regex("""class\s+([A-Za-z0-9_]+)\s*:\s*[A-Za-z0-9_.]*Activity""").findAll(src).forEach {
+                    activities += it.groupValues[1]
+                }
+                Regex("""@Composable\s+(?:private\s+|internal\s+)?fun\s+([A-Z][A-Za-z0-9_]*(?:Screen|Dialog|Sheet|Bar|Card|Overlay|Panel|View))""").findAll(src).forEach {
+                    composables += it.groupValues[1]
+                }
+            }
+
+            // Extract key libraries from libs.versions.toml or app/build.gradle(.kts)
+            val gradleText = (normalized["gradle/libs.versions.toml"] ?: normalized["app/build.gradle.kts"] ?: normalized["app/build.gradle"])
+                ?.toString(Charsets.UTF_8).orEmpty()
+            val techStack = buildList {
+                if (gradleText.contains("compose", true)) add("Jetpack Compose")
+                if (gradleText.contains("material3", true)) add("Material 3")
+                if (gradleText.contains("room", true)) add("Room DB")
+                if (gradleText.contains("datastore", true)) add("DataStore")
+                if (gradleText.contains("navigation", true)) add("Navigation")
+                if (gradleText.contains("retrofit", true) || gradleText.contains("okhttp", true)) add("Networking")
+                if (gradleText.contains("coil", true)) add("Coil Images")
+                if (gradleText.contains("ksp", true)) add("KSP")
+                if (isEmpty()) add("Android Gradle")
+            }
+
+            // Embed detected app icon as data URI if available
+            val iconDataUri = runCatching {
+                if (config.iconUriString.isNotBlank()) {
+                    val uri = Uri.parse(config.iconUriString)
+                    val iconBytes = if (uri.scheme == "file" && uri.path != null) {
+                        File(uri.path!!).takeIf { it.exists() }?.readBytes()
+                    } else {
+                        context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    }
+                    iconBytes?.let {
+                        "data:image/png;base64," + android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP)
+                    }
+                } else null
+            }.getOrNull()
+
+            fun escapeHtmlText(s: String): String = s
+                .replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+
+            val iconHtml = if (iconDataUri != null) {
+                """<img src="$iconDataUri" style="width:56px;height:56px;border-radius:14px;object-fit:cover;border:1px solid #334155;" />"""
+            } else {
+                """<div style="width:56px;height:56px;border-radius:14px;background:#052e16;color:#34d399;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:22px;">${escapeHtmlText(config.appName.take(1).uppercase().ifBlank { "A" })}</div>"""
+            }
+
+            val permsHtml = permsList.joinToString("") {
+                "<span style='display:inline-block;background:#052e16;color:#34d399;border:1px solid #065f46;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:600;margin:3px 4px 3px 0;'>${escapeHtmlText(it)}</span>"
+            }
+            val stackHtml = techStack.joinToString("") {
+                "<span style='display:inline-block;background:#1e1b4b;color:#a5b4fc;border:1px solid #3730a3;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:600;margin:3px 4px 3px 0;'>${escapeHtmlText(it)}</span>"
+            }
+            val screensList = (activities + composables).take(12)
+            val screensHtml = if (screensList.isNotEmpty()) {
+                screensList.joinToString("") {
+                    "<div style='padding:6px 10px;background:#0f172a;border:1px solid #1e293b;border-radius:8px;font-family:monospace;font-size:12px;color:#e2e8f0;margin-bottom:6px;'>&#9656; ${escapeHtmlText(it)}</div>"
+                }
+            } else {
+                "<div style='font-size:12px;color:#94a3b8;'>Standard Android Entry Point</div>"
+            }
+
             val previewHtml = """
                 <!DOCTYPE html>
                 <html><head><meta name="viewport" content="width=device-width,initial-scale=1"/></head>
-                <body style="margin:0;background:#0b111e;color:#f1f5f9;font-family:system-ui,sans-serif;padding:24px;display:flex;min-height:100vh;align-items:center;justify-content:center;">
-                  <div style="max-width:440px;width:100%;background:#111827;border:1px solid #334155;border-radius:20px;padding:24px;">
-                    <div style="display:inline-block;background:#052e16;color:#34d399;padding:4px 12px;border-radius:999px;font-size:12px;font-weight:600;margin-bottom:12px;">NATIVE ANDROID GRADLE PROJECT</div>
-                    <h2 style="margin:0 0 6px;color:#fff;">${config.appName}</h2>
-                    <div style="font-family:monospace;color:#38bdf8;font-size:13px;margin-bottom:14px;">${config.packageName}</div>
-                    <div style="background:#0f172a;border-radius:12px;padding:14px;font-size:13px;line-height:1.7;color:#cbd5e1;">
-                      <div><strong>Files:</strong> ${normalized.size} total ($ktCount Kotlin/Java, $xmlCount XML)</div>
-                      <div><strong>Permissions:</strong> $permsList</div>
-                      <div><strong>Version:</strong> ${config.versionName} (${config.versionCode})</div>
+                <body style="margin:0;background:#090e1a;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;padding:16px;">
+                  <div style="max-width:480px;margin:0 auto;background:#111827;border:1px solid #263147;border-radius:20px;padding:18px;">
+                    <div style="display:flex;align-items:center;gap:14px;margin-bottom:14px;">
+                      $iconHtml
+                      <div style="min-width:0;flex:1;">
+                        <div style="display:inline-block;background:#052e16;color:#34d399;padding:2px 9px;border-radius:999px;font-size:10px;font-weight:700;letter-spacing:0.4px;margin-bottom:4px;">NATIVE ANDROID PROJECT</div>
+                        <h2 style="margin:0;font-size:18px;color:#fff;">${escapeHtmlText(config.appName)}</h2>
+                        <div style="font-family:monospace;color:#38bdf8;font-size:12px;word-break:break-all;">${escapeHtmlText(config.packageName)}</div>
+                      </div>
                     </div>
-                    <p style="margin:14px 0 0;font-size:13px;color:#94a3b8;line-height:1.5;">
-                      Tap <strong>Build APK &amp; Publish GitHub Release</strong> in Studio to compile this native Kotlin/Gradle project into a signed Release APK &amp; AAB.
-                    </p>
+                    <div style="background:#0f172a;border-radius:12px;padding:12px;font-size:12px;line-height:1.7;color:#cbd5e1;margin-bottom:14px;">
+                      <div><strong>Source Archive:</strong> ${escapeHtmlText(config.zipFileName)} (${normalized.size} files)</div>
+                      <div><strong>Codebase:</strong> $ktCount Kotlin/Java files &bull; $xmlCount XML resources</div>
+                      <div><strong>Version:</strong> ${escapeHtmlText(config.versionName)} (Build ${config.versionCode})</div>
+                    </div>
+                    <div style="font-size:12px;font-weight:700;color:#94a3b8;margin-bottom:6px;">DETECTED STACK</div>
+                    <div style="margin-bottom:12px;">$stackHtml</div>
+                    <div style="font-size:12px;font-weight:700;color:#94a3b8;margin-bottom:6px;">DETECTED PERMISSIONS</div>
+                    <div style="margin-bottom:14px;">$permsHtml</div>
+                    <div style="font-size:12px;font-weight:700;color:#94a3b8;margin-bottom:6px;">ACTIVITIES &amp; UI COMPONENTS</div>
+                    <div>$screensHtml</div>
                   </div>
                 </body></html>
             """.trimIndent()

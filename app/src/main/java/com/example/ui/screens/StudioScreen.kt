@@ -124,6 +124,7 @@ fun StudioScreen(
     var showPreview by remember { mutableStateOf(false) }
     var showYaml by remember { mutableStateOf(false) }
     var showQuickConnectDialog by remember { mutableStateOf(false) }
+    var showNativeInstantDialog by remember { mutableStateOf(false) }
     var showSplashSettings by remember { mutableStateOf(false) }
     var showAdvancedWebView by remember { mutableStateOf(false) }
     var showPermissionOverrides by remember { mutableStateOf(false) }
@@ -463,28 +464,15 @@ fun StudioScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (!isNativeProject) {
-                        OutlinedButton(
-                            onClick = { showPreview = true },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("preview_webview_button")
-                        ) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Live Preview")
-                        }
-                    } else {
-                        OutlinedButton(
-                            onClick = { showYaml = true },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("preview_workflow_button")
-                        ) {
-                            Icon(Icons.Rounded.Terminal, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Build Workflow")
-                        }
+                    OutlinedButton(
+                        onClick = { showPreview = true },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("preview_webview_button")
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Live Preview")
                     }
                     OutlinedButton(
                         onClick = { viewModel.saveCurrentProject() },
@@ -1210,44 +1198,56 @@ fun StudioScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                 }
 
-                if (!isNativeProject || config.zipHasPrebuiltApk) {
-                    Button(
-                        onClick = { viewModel.buildInstantApk() },
-                        enabled = !isBuildingInstantApk,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("build_instant_apk_button")
-                    ) {
-                        if (isBuildingInstantApk) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text("Generating Signed APK...", style = MaterialTheme.typography.labelLarge)
+                Button(
+                    onClick = {
+                        if (isNativeProject && !config.zipHasPrebuiltApk) {
+                            showNativeInstantDialog = true
                         } else {
-                            Icon(Icons.Rounded.Android, contentDescription = null)
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = if (isNativeProject) {
-                                    "Instant Auto-Sign Prebuilt APK (No GitHub)"
-                                } else {
-                                    "Generate Instant APK (No GitHub)"
-                                },
-                                style = MaterialTheme.typography.labelLarge
-                            )
+                            viewModel.buildInstantApk()
                         }
+                    },
+                    enabled = !isBuildingInstantApk,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isNativeProject && !config.zipHasPrebuiltApk) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                        contentColor = if (isNativeProject && !config.zipHasPrebuiltApk) {
+                            MaterialTheme.colorScheme.onSecondary
+                        } else {
+                            MaterialTheme.colorScheme.onPrimary
+                        }
+                    ),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .testTag("build_instant_apk_button")
+                ) {
+                    if (isBuildingInstantApk) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text("Generating Signed APK...", style = MaterialTheme.typography.labelLarge)
+                    } else {
+                        Icon(Icons.Rounded.Android, contentDescription = null)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = if (isNativeProject && config.zipHasPrebuiltApk) {
+                                "Instant Auto-Sign Prebuilt APK (No GitHub)"
+                            } else {
+                                "Generate Instant APK (No GitHub)"
+                            },
+                            style = MaterialTheme.typography.labelLarge
+                        )
                     }
-
-                    Spacer(modifier = Modifier.height(10.dp))
                 }
+
+                Spacer(modifier = Modifier.height(10.dp))
 
                 Button(
                     onClick = {
@@ -1360,6 +1360,77 @@ fun StudioScreen(
             onDismiss = { showQuickConnectDialog = false }
         )
     }
+
+    if (showNativeInstantDialog) {
+        NativeSourceInstantGuideDialog(
+            zipFileName = config.zipFileName.ifBlank { "project.zip" },
+            isGitHubConnected = githubUser != null,
+            onBuildViaCloud = {
+                showNativeInstantDialog = false
+                if (githubUser == null) {
+                    showQuickConnectDialog = true
+                } else {
+                    viewModel.startGitHubApkBuild()
+                }
+            },
+            onExportGradleZip = {
+                showNativeInstantDialog = false
+                exportZipLauncher.launch("${config.safeSlug}-android.zip")
+            },
+            onDismiss = { showNativeInstantDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun NativeSourceInstantGuideDialog(
+    zipFileName: String,
+    isGitHubConnected: Boolean,
+    onBuildViaCloud: () -> Unit,
+    onExportGradleZip: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Native Kotlin Source Detected") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "$zipFileName contains raw Kotlin/Jetpack Compose Gradle source files without a pre-built .apk.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "• Offline Instant APK builds Web/HTML/AI Studio React ZIPs or archives containing a pre-built .apk.\n• Raw Kotlin + Android SDK 36.1 source compiles via GitHub Cloud Build (auto-signed APK & AAB) or by exporting the Gradle ZIP.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedButton(
+                    onClick = onExportGradleZip,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.FolderZip, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Export Ready Gradle ZIP (Offline)")
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onBuildViaCloud,
+                modifier = Modifier.testTag("native_dialog_cloud_build_button")
+            ) {
+                Icon(Icons.Rounded.RocketLaunch, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(if (isGitHubConnected) "Build Native APK" else "Connect GitHub & Build")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
+            }
+        }
+    )
 }
 
 @Composable

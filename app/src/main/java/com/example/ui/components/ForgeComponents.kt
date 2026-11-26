@@ -263,10 +263,10 @@ fun WebPreviewDialog(
                             text = when (config.sourceType) {
                                 SourceType.WEB_URL -> config.websiteUrl
                                 SourceType.HTML_CODE -> "Inline HTML Live Preview"
-                                SourceType.PROJECT_ZIP -> if (config.zipIsNodeProject) {
-                                    "AI Studio / React ZIP (${config.zipEntryCount} files)"
-                                } else {
-                                    "ZIP Bundle (${config.zipFileName})"
+                                SourceType.PROJECT_ZIP -> when {
+                                    config.zipIsNativeAndroid -> "Native Android Project (${config.zipEntryCount} files)"
+                                    config.zipIsNodeProject -> "AI Studio / React ZIP (${config.zipEntryCount} files)"
+                                    else -> "ZIP Bundle (${config.zipFileName})"
                                 }
                             },
                             style = MaterialTheme.typography.labelSmall,
