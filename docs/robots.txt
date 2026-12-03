@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://xd4rk-w4rr10r.github.io/GAISZip2Apk/sitemap.xml
+Sitemap: https://xd4rk-w4rr10r.github.io/XDZip2Apk/sitemap.xml
