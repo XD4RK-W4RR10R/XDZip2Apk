@@ -4,7 +4,7 @@
     <string name="nav_builds">Builds</string>
     <string name="nav_releases">Releases</string>
     <string name="nav_github">Account</string>
-    <string name="hero_subtitle">Web, HTML &amp; AI Studio ZIP to Signed Android APK — Instant or GitHub Releases</string>
+    <string name="hero_subtitle">AI Studio ZIP, HTML, URL &amp; native projects → signed native APK &amp; AAB</string>
     <string name="action_build_on_github">Build APK on GitHub</string>
     <string name="action_preview_app">Preview WebView</string>
     <string name="action_export_bundle">Export ZIP Bundle</string>

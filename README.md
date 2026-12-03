@@ -1,0 +1,97 @@
+<div align="center">
+
+# GAISZip2Apk — XD AI Studio
+
+**Google AI Studio ZIP, HTML, website URL, or a native Android project → signed native APK & AAB, straight from your phone.**
+
+No PC. No Android Studio. Build on-device instantly, in the cloud with GitHub Actions, or on your own Linux build server.
+
+![Kotlin](https://img.shields.io/badge/Kotlin-Android-7F52FF)
+![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4)
+![Min SDK](https://img.shields.io/badge/Android-7.0%2B-3DDC84)
+![License](https://img.shields.io/badge/License-All%20Rights%20Reserved-red)
+
+</div>
+
+## What it does
+
+| Source | Output | How |
+|---|---|---|
+| **Native Android ZIP** (Kotlin/Java Gradle project, Flutter, React Native, Capacitor) | **Direct native APK + AAB** | Your real native project is compiled as-is by GitHub Actions or your own server — no WebView wrapper added |
+| **AI Studio / Vite / React ZIP** | Signed APK + AAB | CI runs the web build, bundles it offline into a native Kotlin app shell with splash, permissions, downloads, AdMob |
+| **Single HTML file / inline HTML** | Signed APK + AAB | Same native shell, fully offline bundle |
+| **Website URL** | Signed APK + AAB | Native shell app for any live site, with full WebView controls |
+| **Pre-built APK inside a ZIP** | Re-signed APK | Extracted and re-signed on-device with your persistent signing key |
+
+## Build modes
+
+1. **Instant on-device** — a real signed, installable APK generated on the phone in seconds, with a **persistent signing identity** so updates install over previous builds.
+2. **GitHub Actions cloud** — a real Gradle/Kotlin Android project is generated and pushed to a **private** builder repo; Actions compiles Release APK, Debug APK, or **Release APK + Play Store AAB** and publishes a GitHub Release.
+3. **Your own Linux server** — export the included Docker build-server kit, run it anywhere, and compile from the app with your own API key.
+
+## Features
+
+- **Direct native builds** — native Android ZIPs compile as native apps; web sources get a native Kotlin shell (splash screen, offline page, runtime permissions, file uploads, downloads, pull-to-refresh, fullscreen, back navigation).
+- **AI Build Doctor** — paste a free Gemini API key; failed cloud builds are diagnosed from the real Actions log with exact fix steps, plus instant deterministic hints for common errors.
+- **Live preview** — preview URL / HTML / ZIP web bundles in-app before building, with console errors, file chooser and downloads.
+- **Full app identity control** — app name, package name, version name/code, icon picker, orientation, accent colour, splash tagline/duration/background, offline message. Name, package, icon and permissions are auto-detected from your ZIP.
+- **WebView controls** — JavaScript, DOM storage, zoom, file access, external-link routing, progress bar, custom User-Agent, custom JS injection.
+- **Permissions** — auto-detected from source, manually overridable: Location, Camera, Microphone, Vibrate, Notifications. The generated app only grants what you enabled.
+- **AdMob monetization** — your own AdMob App ID with **banner + interstitial** ads in the generated app.
+- **Signing your way** — persistent on-device key, auto keystore in CI, GitHub Secrets keystore, or upload your own `.jks`. No hardcoded signing passwords.
+- **Build tracking** — GitHub Actions runs with job steps, filters, auto-refresh, cancel/re-run, release downloads (APK + AAB), local build history.
+- **APK Tools** — inspect any APK/AAB: package, version, SDK levels, permissions, label, icon and signer certificate fingerprint.
+- **Secret-safe** — `.env` files and keystores inside your ZIP are never embedded in the APK or pushed to the builder repo.
+- **Export** — download the generated Gradle project as a ZIP, or copy the GitHub Actions workflow YAML.
+
+## Screenshots
+
+<p align="center">
+  <img src="public/assets/aistudio/Screenshot_20261125-220934_3c13ba80.png" width="240" />
+  <img src="public/assets/aistudio/Screenshot_20261125-220941_3ae5dd69.png" width="240" />
+  <img src="public/assets/aistudio/Screenshot_20261125-220946_726bc241.png" width="240" />
+</p>
+
+## Quick start
+
+1. Install the APK from [Releases](../../releases).
+2. Pick a source: **Project ZIP**, **HTML**, or **Website URL**.
+3. Check the auto-detected name, package, icon and permissions; adjust anything.
+4. Tap **Instant APK** for an on-device build, or connect GitHub (free account + token) for cloud APK/AAB builds.
+5. Optional: add a free Gemini API key in Builds → AI Fix for build-error diagnosis.
+
+### Cloud signing with your own key (Play Store)
+
+Add these secrets to your builder repository — the workflow fails loudly if they are missing instead of silently changing your signing identity:
+
+- `RELEASE_KEYSTORE_BASE64` — base64 of your `.jks` keystore
+- `STORE_PASSWORD` — keystore password
+- `KEY_PASSWORD` — key password
+
+Without secrets, CI generates a fresh ephemeral keystore with a random password for that run only. That APK installs fine, but a later build will have a different signer, so set the secrets before publishing updates.
+
+## Build from source
+
+Requirements: Android Studio (or JDK 21 + Android SDK 36.1), Gradle 9.3.1 via the wrapper.
+
+```bash
+./gradlew :app:assembleDebug
+```
+
+Release builds use the `KEYSTORE_PATH`, `STORE_PASSWORD` and `KEY_PASSWORD` environment variables; see `.github/workflows/release-apk.yml`, which also builds the AAB and publishes a GitHub Release on `v*` tags or manual dispatch.
+
+## Project layout
+
+- `app/` — the XD AI Studio Android app (Kotlin, Jetpack Compose, Room, DataStore)
+- `stub-src/` — the native stub activity packaged into instant on-device APKs
+- `.github/workflows/release-apk.yml` — CI release build (APK + AAB)
+
+## Original project
+
+GAISZip2Apk / XD AI Studio is an original project by XD Jibon Mahmud (XD4RK-W4RR10R), designed and developed independently. It is not affiliated with or derived from any other ZIP-to-APK service.
+
+## License
+
+All rights reserved. See [LICENSE](LICENSE). Apps you build with GAISZip2Apk from your own projects are yours.
+
+**Author:** XD Jibon Mahmud ([XD4RK-W4RR10R](https://github.com/XD4RK-W4RR10R))

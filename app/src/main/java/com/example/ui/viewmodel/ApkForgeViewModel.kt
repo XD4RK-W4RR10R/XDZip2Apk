@@ -143,7 +143,7 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
 
     private var pollingJob: Job? = null
     private var draftSaveJob: Job? = null
-    private var pendingSaveApkBytes: ByteArray? = null
+    private var pendingSaveApkPath: String? = null
 
     init {
         viewModelScope.launch {
@@ -448,7 +448,7 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
             repository.buildInstantApkOnDevice(updatedConfig)
                 .onSuccess { result ->
                     repository.recordInstantApkBuildSuccess(updatedConfig, result)
-                    pendingSaveApkBytes = result.apkBytes
+                    pendingSaveApkPath = result.localApkPath
                     _instantApkResult.value = result
                     _uiMessages.emit("Generated ${result.fileName} (${result.savedLocationLabel})")
                 }
@@ -462,18 +462,28 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun prepareApkSaveBytesFromBuild(record: BuildRecordEntity) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val file = File(record.localApkPath)
-            if (file.exists()) {
-                pendingSaveApkBytes = file.readBytes()
-            }
-        }
+        // Tie the pending save to this specific build record's file,
+        // synchronously, so the picker result can never race an async read.
+        pendingSaveApkPath = record.localApkPath
+    }
+
+    fun prepareApkSavePath(localApkPath: String) {
+        pendingSaveApkPath = localApkPath
     }
 
     fun saveInstantApkToUri(destinationUri: Uri) {
-        val bytes = pendingSaveApkBytes ?: _instantApkResult.value?.apkBytes ?: return
+        // Capture the exact file this save was prepared for, then read it at
+        // save time. Never fall back to bytes from a previous build.
+        val sourcePath = pendingSaveApkPath ?: _instantApkResult.value?.localApkPath
+        pendingSaveApkPath = null
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
+                val sourceFile = sourcePath?.takeIf { it.isNotBlank() }?.let { File(it) }
+                    ?: error("No APK file selected to save")
+                if (!sourceFile.isFile) {
+                    error("APK file no longer exists: ${sourceFile.name}")
+                }
+                val bytes = sourceFile.readBytes()
                 getApplication<Application>().contentResolver.openOutputStream(destinationUri)?.use { out ->
                     out.write(bytes)
                 } ?: error("Cannot open output stream")
@@ -489,7 +499,7 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
         _instantApkResult.value = null
     }
 
-    // --- Remote Linux Build Server & PoodTV Web Compiler Integration (No GitHub) ---
+    // --- Remote Linux Build Server (No GitHub) ---
 
     fun saveCustomBuildServer(url: String, apiKey: String) {
         viewModelScope.launch {
@@ -536,7 +546,7 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
                 _customServerStatus.value = status
             }.onSuccess { result ->
                 repository.recordRemoteCloudApkSuccess(updatedConfig, result)
-                pendingSaveApkBytes = result.apkBytes
+                pendingSaveApkPath = result.localApkPath
                 _instantApkResult.value = result
                 _customServerStatus.value = "Compiled ${result.fileName}!"
                 _uiMessages.emit("Cloud Server compiled ${result.fileName}")
@@ -547,38 +557,6 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
                 _uiMessages.emit("Cloud build failed: $msg")
             }
             _isCompilingCustomServer.value = false
-        }
-    }
-
-    fun captureRemoteWebApkDownload(
-        downloadUrl: String,
-        cookieHeader: String?,
-        userAgent: String?,
-        suggestedFileName: String
-    ) {
-        val currentConfig = _config.value
-        viewModelScope.launch {
-            _uiMessages.emit("Downloading compiled APK into XD AI Studio...")
-            val savedId = repository.saveProject(currentConfig)
-            val updatedConfig = currentConfig.copy(id = savedId)
-            _config.value = updatedConfig
-            repository.saveActiveDraft(updatedConfig)
-
-            repository.captureRemoteWebApk(
-                downloadUrl = downloadUrl,
-                cookieHeader = cookieHeader,
-                userAgent = userAgent,
-                suggestedFileName = suggestedFileName,
-                config = updatedConfig
-            ).onSuccess { result ->
-                repository.recordRemoteCloudApkSuccess(updatedConfig, result)
-                pendingSaveApkBytes = result.apkBytes
-                _instantApkResult.value = result
-                _uiMessages.emit("Captured ${result.fileName} into Builds!")
-            }.onFailure { err ->
-                val msg = err.localizedMessage ?: "Could not capture APK download"
-                _uiMessages.emit("Download capture failed: $msg")
-            }
         }
     }
 
@@ -865,7 +843,7 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
     fun downloadReleaseAsset(asset: ReleaseAsset) {
         viewModelScope.launch {
             withContext(Dispatchers.Main) {
-                repository.enqueueAssetDownload(asset)
+                repository.enqueueAssetDownload(asset, _githubToken.value)
                     .onSuccess {
                         _uiMessages.emit("Downloading ${asset.name} to Downloads folder")
                     }

@@ -251,7 +251,24 @@ public class StubWebActivity extends Activity {
 
             @Override
             public void onPermissionRequest(PermissionRequest request) {
-                request.grant(request.getResources());
+                if (request == null) return;
+                List<String> granted = new ArrayList<>();
+                for (String resource : request.getResources()) {
+                    if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)
+                            && permCamera
+                            && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        granted.add(resource);
+                    } else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)
+                            && permMicrophone
+                            && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        granted.add(resource);
+                    }
+                }
+                if (granted.isEmpty()) {
+                    request.deny();
+                } else {
+                    request.grant(granted.toArray(new String[0]));
+                }
             }
 
             @Override

@@ -7,12 +7,16 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag (optional, e.g. v1.0.1)"
+        description: "Release tag (optional, e.g. v2.0.0)"
         required: false
         default: ""
 
 permissions:
   contents: write
+
+concurrency:
+  group: release-apk-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build-apk:
@@ -55,31 +59,45 @@ jobs:
             echo "KEYSTORE_PATH=$GITHUB_WORKSPACE/my-upload-key.jks" >> "$GITHUB_ENV"
             echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "SIGNING_MODE=secrets" >> "$GITHUB_ENV"
           else
-            keytool -genkeypair -noprompt -keystore my-upload-key.jks -storepass apkforge123 -alias upload -keypass apkforge123 -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=APK Forge,O=APKForge,C=BD"
+            # No signing secrets configured: generate an ephemeral keystore with a
+            # random per-run password. Never hardcode a signing password here.
+            # This APK installs, but the next run will have a different signer,
+            # so set RELEASE_KEYSTORE_BASE64 / STORE_PASSWORD / KEY_PASSWORD
+            # secrets before publishing updates or Play Store builds.
+            EPHEMERAL_PASSWORD="$(openssl rand -base64 32 | tr -d '\n')"
+            echo "::add-mask::$EPHEMERAL_PASSWORD"
+            keytool -genkeypair -noprompt -keystore my-upload-key.jks -storepass "$EPHEMERAL_PASSWORD" -alias upload -keypass "$EPHEMERAL_PASSWORD" -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=XD AI Studio,O=XD4RK-W4RR10R,C=BD"
             echo "KEYSTORE_PATH=$GITHUB_WORKSPACE/my-upload-key.jks" >> "$GITHUB_ENV"
-            echo "STORE_PASSWORD=apkforge123" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=apkforge123" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$EPHEMERAL_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$EPHEMERAL_PASSWORD" >> "$GITHUB_ENV"
+            echo "SIGNING_MODE=ephemeral" >> "$GITHUB_ENV"
+            echo "::warning::No signing secrets set; using an ephemeral per-run keystore. Set RELEASE_KEYSTORE_BASE64, STORE_PASSWORD and KEY_PASSWORD secrets for a stable signing identity."
           fi
 
-      - name: Build Release & Debug APKs
+      - name: Build Release APK, AAB & Debug APK
         env:
           JAVA_TOOL_OPTIONS: "-Djava.awt.headless=true"
         run: |
-          gradle :app:assembleRelease :app:assembleDebug --no-daemon --no-parallel --max-workers=2 --no-configuration-cache -Dkotlin.compiler.execution.strategy=in-process -Pksp.incremental=false -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Djava.awt.headless=true -Dfile.encoding=UTF-8"
+          gradle :app:assembleRelease :app:bundleRelease :app:assembleDebug --no-daemon --no-parallel --max-workers=2 --no-configuration-cache -Dkotlin.compiler.execution.strategy=in-process -Pksp.incremental=false -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Djava.awt.headless=true -Dfile.encoding=UTF-8"
 
-      - name: Collect APKs
+      - name: Collect and verify artifacts
         run: |
           mkdir -p apk-output
           cp app/build/outputs/apk/release/*.apk apk-output/XD-AI-Studio-release.apk
           cp app/build/outputs/apk/debug/*.apk apk-output/XD-AI-Studio-debug.apk
+          cp app/build/outputs/bundle/release/*.aab apk-output/XD-AI-Studio-release.aab
           ls -lh apk-output/
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          "$SDK_DIR/build-tools/36.0.0/apksigner" verify --print-certs apk-output/XD-AI-Studio-release.apk
+          "$SDK_DIR/build-tools/36.0.0/aapt" dump badging apk-output/XD-AI-Studio-release.apk | head -5
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v6
         with:
           name: xd-ai-studio-apks
-          path: apk-output/*.apk
+          path: apk-output/*
 
       - name: Publish GitHub Release
         env:
@@ -91,10 +109,18 @@ jobs:
           elif [ -n "$INPUT_TAG" ]; then
             TAG_NAME="$INPUT_TAG"
           else
-            TAG_NAME="v1.0.${{ github.run_number }}"
+            TAG_NAME="v2.0.${{ github.run_number }}"
           fi
-          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release upload "$TAG_NAME" apk-output/*.apk --clobber
+          if [ "$SIGNING_MODE" = "ephemeral" ]; then
+            SIGNING_NOTE="Signed with an ephemeral per-run keystore (no signing secrets configured). Set RELEASE_KEYSTORE_BASE64, STORE_PASSWORD and KEY_PASSWORD secrets for a stable signing identity before publishing updates."
           else
-            gh release create "$TAG_NAME" apk-output/*.apk --title "XD AI Studio $TAG_NAME" --notes "Automated APK build from GitHub Actions" --target "${{ github.sha }}" --latest
+            SIGNING_NOTE="Signed with the configured release keystore from repository secrets."
+          fi
+          NOTES="XD AI Studio $TAG_NAME — AI Studio ZIP / HTML / URL / native Android project to signed native APK & AAB.
+
+          $SIGNING_NOTE"
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" apk-output/* --clobber
+          else
+            gh release create "$TAG_NAME" apk-output/* --title "XD AI Studio $TAG_NAME" --notes "$NOTES" --target "${{ github.sha }}" --latest
           fi

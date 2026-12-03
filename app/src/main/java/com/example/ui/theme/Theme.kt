@@ -37,7 +37,11 @@ private val DarkColorScheme = darkColorScheme(
     onSurface = TextPrimaryDark,
     surfaceVariant = SlateSurfaceVariant,
     onSurfaceVariant = TextSecondaryDark,
+    surfaceContainerLowest = Color(0xFF070B14),
+    surfaceContainerLow = Color(0xFF0D1526),
+    surfaceContainer = SlateSurface,
     surfaceContainerHigh = SlateElevated,
+    surfaceContainerHighest = Color(0xFF2C3A55),
     outline = SlateOutline,
     outlineVariant = Color(0xFF1E293B)
 )
@@ -70,11 +74,11 @@ private val LightColorScheme = lightColorScheme(
 )
 
 val ApkForgeShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(32.dp)
 )
 
 @Composable

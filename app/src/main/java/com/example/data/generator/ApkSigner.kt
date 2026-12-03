@@ -1,9 +1,12 @@
 package com.example.data.generator
 
+import android.content.Context
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.math.BigInteger
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
@@ -12,7 +15,11 @@ import java.security.SecureRandom
 import java.security.Signature
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
+import java.security.spec.PKCS8EncodedKeySpec
+import java.util.Calendar
 import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 /**
  * Pure-Kotlin APK Signature Scheme v2 signer (zero external crypto dependencies).
@@ -33,6 +40,53 @@ object ApkSigner {
         val keyPair: KeyPair = kpg.generateKeyPair()
         val cert = createSelfSignedX509(keyPair, commonName)
         return keyPair.private to cert
+    }
+
+    private val persistentIdentityLock = Any()
+
+    /**
+     * Returns the persistent on-device signing identity, generating and storing
+     * it on first use. The RSA private key (PKCS#8) and certificate (DER) live
+     * in app-private filesDir/signing/, so every on-device build is signed with
+     * the same identity and updates install over previous builds.
+     * [commonName] is only used when the identity is first created.
+     */
+    fun loadOrCreatePersistentKeyAndCert(
+        context: Context,
+        commonName: String = "APK Forge"
+    ): Pair<PrivateKey, X509Certificate> = synchronized(persistentIdentityLock) {
+        val dir = File(context.filesDir, "signing").apply { mkdirs() }
+        val keyFile = File(dir, "private_key.pkcs8")
+        val certFile = File(dir, "certificate.der")
+
+        val stored = runCatching {
+            if (!keyFile.isFile || !certFile.isFile) return@runCatching null
+            val privateKey = KeyFactory.getInstance("RSA")
+                .generatePrivate(PKCS8EncodedKeySpec(keyFile.readBytes()))
+            val cert = CertificateFactory.getInstance("X.509")
+                .generateCertificate(certFile.readBytes().inputStream()) as X509Certificate
+            cert.checkValidity()
+            privateKey to cert
+        }.getOrNull()
+        if (stored != null) return@synchronized stored
+
+        val (privateKey, cert) = generateSelfSignedKeyAndCert(commonName)
+        writeAtomically(keyFile, privateKey.encoded)
+        writeAtomically(certFile, cert.encoded)
+        privateKey to cert
+    }
+
+    private fun writeAtomically(target: File, bytes: ByteArray) {
+        val tmp = File(target.parentFile, target.name + ".tmp")
+        tmp.writeBytes(bytes)
+        if (!tmp.renameTo(target)) {
+            target.writeBytes(bytes)
+            tmp.delete()
+        }
+        target.setReadable(false, false)
+        target.setReadable(true, true)
+        target.setWritable(false, false)
+        target.setWritable(true, true)
     }
 
     fun signApkV2(
@@ -211,7 +265,7 @@ object ApkSigner {
             derInteger(serial),
             sigAlgId,
             dn,
-            derSeq(derUtcTime(notBefore), derUtcTime(notAfter)),
+            derSeq(derTime(notBefore), derTime(notAfter)),
             dn,
             keyPair.public.encoded
         )
@@ -280,18 +334,32 @@ object ApkSigner {
     private fun derBitString(bytes: ByteArray): ByteArray =
         derTag(0x03, byteArrayOf(0x00) + bytes)
 
-    private fun derUtcTime(date: Date): ByteArray {
-        val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+    /**
+     * X.509 validity time: UTCTime (tag 0x17, YYMMDDHHMMSSZ) is only valid for
+     * years 1950-2049; dates outside that range (e.g. notAfter ~10000 days out)
+     * must use GeneralizedTime (tag 0x18, YYYYMMDDHHMMSSZ).
+     */
+    private fun derTime(date: Date): ByteArray {
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
             time = date
         }
-        val yr = cal.get(java.util.Calendar.YEAR) % 100
-        val mo = cal.get(java.util.Calendar.MONTH) + 1
-        val day = cal.get(java.util.Calendar.DAY_OF_MONTH)
-        val hr = cal.get(java.util.Calendar.HOUR_OF_DAY)
-        val min = cal.get(java.util.Calendar.MINUTE)
-        val sec = cal.get(java.util.Calendar.SECOND)
-        val formatted = String.format("%02d%02d%02d%02d%02d%02dZ", yr, mo, day, hr, min, sec)
-        return derTag(0x17, formatted.toByteArray(Charsets.US_ASCII))
+        val year = cal.get(Calendar.YEAR)
+        val mo = cal.get(Calendar.MONTH) + 1
+        val day = cal.get(Calendar.DAY_OF_MONTH)
+        val hr = cal.get(Calendar.HOUR_OF_DAY)
+        val min = cal.get(Calendar.MINUTE)
+        val sec = cal.get(Calendar.SECOND)
+        return if (year in 1950..2049) {
+            val formatted = String.format(
+                Locale.US, "%02d%02d%02d%02d%02d%02dZ", year % 100, mo, day, hr, min, sec
+            )
+            derTag(0x17, formatted.toByteArray(Charsets.US_ASCII))
+        } else {
+            val formatted = String.format(
+                Locale.US, "%04d%02d%02d%02d%02d%02dZ", year, mo, day, hr, min, sec
+            )
+            derTag(0x18, formatted.toByteArray(Charsets.US_ASCII))
+        }
     }
 
     private fun derOid(parts: IntArray): ByteArray {

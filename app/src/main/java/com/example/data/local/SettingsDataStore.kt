@@ -209,6 +209,8 @@ class SettingsDataStore(private val context: Context) {
             put("keystoreUriString", c.keystoreUriString)
             put("keystoreFileName", c.keystoreFileName)
             put("keystoreAlias", c.keystoreAlias)
+            put("keystoreStorePass", c.keystoreStorePass)
+            put("keystoreKeyPass", c.keystoreKeyPass)
             put("buildTarget", c.buildTarget.name)
             put("releaseTag", c.releaseTag)
             put("targetRepoFullName", c.targetRepoFullName)
@@ -262,6 +264,8 @@ class SettingsDataStore(private val context: Context) {
                 keystoreUriString = obj.optString("keystoreUriString", ""),
                 keystoreFileName = obj.optString("keystoreFileName", ""),
                 keystoreAlias = obj.optString("keystoreAlias", "apkforge"),
+                keystoreStorePass = obj.optString("keystoreStorePass", "android"),
+                keystoreKeyPass = obj.optString("keystoreKeyPass", "android"),
                 buildTarget = runCatching { BuildTarget.valueOf(obj.optString("buildTarget")) }.getOrDefault(BuildTarget.RELEASE_APK),
                 releaseTag = obj.optString("releaseTag", "v1.0.0"),
                 targetRepoFullName = obj.optString("targetRepoFullName", ""),

@@ -18,6 +18,7 @@ import com.example.data.model.PutFileResponse
 import com.example.data.model.UpdateRefRequest
 import com.example.data.model.WorkflowJobsResponse
 import com.example.data.model.WorkflowRunsResponse
+import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.GET
@@ -121,6 +122,15 @@ interface GitHubApiService {
         @Path("repo") repo: String,
         @Path("runId") runId: Long
     ): WorkflowJobsResponse
+
+    // Plain-text log of one Actions job (GitHub redirects to a signed URL;
+    // OkHttp follows it). Used by the AI Build Doctor on failed runs.
+    @GET("repos/{owner}/{repo}/actions/jobs/{jobId}/logs")
+    suspend fun getWorkflowJobLogs(
+        @Path("owner") owner: String,
+        @Path("repo") repo: String,
+        @Path("jobId") jobId: Long
+    ): Response<ResponseBody>
 
     @POST("repos/{owner}/{repo}/actions/runs/{runId}/rerun")
     suspend fun rerunWorkflow(

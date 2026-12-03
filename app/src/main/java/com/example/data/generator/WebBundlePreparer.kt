@@ -84,6 +84,46 @@ object WebBundlePreparer {
         }.getOrNull()
     }
 
+    private fun nativeProjectKind(keys: Set<String>, packageJsonText: String): String? {
+        val paths = keys.map { it.replace('\\', '/') }
+        val hasAndroidDir = paths.any { it.startsWith("android/") || it.contains("/android/") }
+        val hasPubspec = paths.any {
+            it.substringAfterLast('/').equals("pubspec.yaml", true) && it.count { ch -> ch == '/' } <= 1
+        }
+        if (hasPubspec && hasAndroidDir) return "FLUTTER"
+        val hasCapacitorConfig = paths.any {
+            it.substringAfterLast('/').lowercase().startsWith("capacitor.config.") &&
+                it.count { ch -> ch == '/' } <= 1
+        }
+        if (hasCapacitorConfig && hasAndroidDir) return "CAPACITOR"
+        if (hasAndroidDir && packageJsonText.contains("\"react-native\"")) return "REACT_NATIVE"
+        val hasAppGradle = paths.any {
+            it.endsWith("app/build.gradle.kts", true) || it.endsWith("app/build.gradle", true)
+        }
+        val hasManifest = paths.any { it.endsWith("src/main/AndroidManifest.xml", true) }
+        val hasSettingsGradle = paths.any {
+            val base = it.substringAfterLast('/')
+            (base.equals("settings.gradle.kts", true) || base.equals("settings.gradle", true)) &&
+                it.count { ch -> ch == '/' } <= 2
+        }
+        val hasRootBuildGradle = paths.any {
+            val base = it.substringAfterLast('/')
+            (base.equals("build.gradle.kts", true) || base.equals("build.gradle", true)) &&
+                it.count { ch -> ch == '/' } <= 1
+        }
+        val isGradleNative = (hasAppGradle && hasManifest) ||
+            (hasSettingsGradle && (hasAppGradle || hasRootBuildGradle || hasManifest))
+        return if (isGradleNative) "GRADLE" else null
+    }
+
+    private fun packageJsonTextOf(entries: Map<String, ByteArray>): String {
+        val entry = entries.entries.firstOrNull {
+            it.key.substringAfterLast('/').equals("package.json", true) &&
+                it.key.count { ch -> ch == '/' } <= 1
+        } ?: return ""
+        return entry.value.take(512 * 1024).toByteArray().toString(Charsets.UTF_8)
+    }
+
     fun inspectAndCacheZip(
         context: Context,
         uri: Uri,
@@ -92,12 +132,8 @@ object WebBundlePreparer {
         val cachedUri = copyUriToWorkspaceFile(context, uri, "zips", displayName.ifBlank { "project.zip" }) ?: uri
         val entries = readNormalizedZipEntries(context, cachedUri.toString())
 
-        val isNativeAndroid = entries.keys.any {
-            it.equals("app/build.gradle.kts", ignoreCase = true) ||
-                it.equals("app/build.gradle", ignoreCase = true) ||
-                it.equals("app/src/main/AndroidManifest.xml", ignoreCase = true) ||
-                it.equals("src/main/AndroidManifest.xml", ignoreCase = true)
-        }
+        val nativeKind = nativeProjectKind(entries.keys, packageJsonTextOf(entries))
+        val isNativeAndroid = nativeKind != null
         val hasRootDistIndex = entries.keys.any {
             it.equals("dist/index.html", ignoreCase = true) ||
                 it.equals("build/index.html", ignoreCase = true) ||
@@ -116,6 +152,9 @@ object WebBundlePreparer {
         }
         val isNode = !isNativeAndroid && (hasPackageJson || hasTsxOrTs) && !hasRootDistIndex
         val note = when {
+            nativeKind == "FLUTTER" -> "Native Flutter Project (Cloud Build Ready)"
+            nativeKind == "REACT_NATIVE" -> "Native React Native Project (Cloud Build Ready)"
+            nativeKind == "CAPACITOR" -> "Native Capacitor Project (Cloud Build Ready)"
             isNativeAndroid -> "Native Android Gradle Project (Kotlin/Compose Cloud Build Ready)"
             hasPrebuiltApk -> "Pre-built APK Archive (Instant On-Device Auto-Sign Ready)"
             hasRootDistIndex -> "Pre-built dist/ bundle (Instant & Offline Ready)"
@@ -174,11 +213,8 @@ object WebBundlePreparer {
             return linkedMapOf("index.html" to AppBuildConfig.DEFAULT_HTML_TEMPLATE.toByteArray(Charsets.UTF_8))
         }
 
-        val isNativeAndroid = config.zipIsNativeAndroid || normalized.keys.any {
-            it.equals("app/build.gradle.kts", ignoreCase = true) ||
-                it.equals("app/build.gradle", ignoreCase = true) ||
-                it.equals("app/src/main/AndroidManifest.xml", ignoreCase = true)
-        }
+        val isNativeAndroid = config.zipIsNativeAndroid ||
+            nativeProjectKind(normalized.keys, packageJsonTextOf(normalized)) != null
         if (isNativeAndroid && !normalized.containsKey("index.html")) {
             val ktEntries = normalized.filter { (k, _) -> k.endsWith(".kt", true) || k.endsWith(".java", true) }
             val ktCount = ktEntries.size
@@ -199,7 +235,9 @@ object WebBundlePreparer {
             }
 
             // Extract key libraries from libs.versions.toml or app/build.gradle(.kts)
-            val gradleText = (normalized["gradle/libs.versions.toml"] ?: normalized["app/build.gradle.kts"] ?: normalized["app/build.gradle"])
+            val gradleText = (normalized["gradle/libs.versions.toml"] ?: normalized["android/gradle/libs.versions.toml"]
+                ?: normalized["app/build.gradle.kts"] ?: normalized["app/build.gradle"]
+                ?: normalized["android/app/build.gradle.kts"] ?: normalized["android/app/build.gradle"])
                 ?.toString(Charsets.UTF_8).orEmpty()
             val techStack = buildList {
                 if (gradleText.contains("compose", true)) add("Jetpack Compose")
@@ -377,6 +415,7 @@ object WebBundlePreparer {
                         val name = entry.name.replace('\\', '/').trimStart('/')
                         if (!entry.isDirectory &&
                             name.isNotBlank() &&
+                            !AndroidProjectGenerator.isSecretFileName(name) &&
                             !name.contains("..") &&
                             !name.startsWith("__MACOSX/") &&
                             !name.contains("/__MACOSX/") &&
@@ -420,6 +459,7 @@ object WebBundlePreparer {
 
     private fun detectAndroidPackageName(entries: Map<String, ByteArray>): String? {
         val gradleEntry = entries["app/build.gradle.kts"] ?: entries["app/build.gradle"]
+            ?: entries["android/app/build.gradle.kts"] ?: entries["android/app/build.gradle"]
         if (gradleEntry != null) {
             val text = gradleEntry.toString(Charsets.UTF_8)
             val appIdMatch = Regex("""applicationId\s*(?:=\s*)?["']([a-zA-Z0-9_.]+)["']""").find(text)
@@ -430,6 +470,7 @@ object WebBundlePreparer {
             if (!ns.isNullOrBlank() && !ns.equals("com.example", true)) return ns
         }
         val manifest = entries["app/src/main/AndroidManifest.xml"] ?: entries["src/main/AndroidManifest.xml"]
+            ?: entries["android/app/src/main/AndroidManifest.xml"]
         if (manifest != null) {
             val pkgMatch = Regex("""package\s*=\s*["']([a-zA-Z0-9_.]+)["']""").find(manifest.toString(Charsets.UTF_8))
             val pkg = pkgMatch?.groupValues?.getOrNull(1)?.trim()
@@ -441,6 +482,7 @@ object WebBundlePreparer {
     private fun detectAppName(entries: Map<String, ByteArray>, zipFileName: String): String? {
         // 0. Android strings.xml / settings.gradle(.kts)
         val stringsXml = entries["app/src/main/res/values/strings.xml"] ?: entries["src/main/res/values/strings.xml"]
+            ?: entries["android/app/src/main/res/values/strings.xml"]
         if (stringsXml != null) {
             val m = Regex("""<string\s+name\s*=\s*["']app_name["'][^>]*>([^<]+)</string>""", RegexOption.IGNORE_CASE)
                 .find(stringsXml.toString(Charsets.UTF_8))
@@ -450,6 +492,7 @@ object WebBundlePreparer {
             }
         }
         val settingsGradle = entries["settings.gradle.kts"] ?: entries["settings.gradle"]
+            ?: entries["android/settings.gradle.kts"] ?: entries["android/settings.gradle"]
         if (settingsGradle != null) {
             val m = Regex("""rootProject\.name\s*=\s*["']([^"']+)["']""").find(settingsGradle.toString(Charsets.UTF_8))
             val candidate = m?.groupValues?.getOrNull(1)?.trim()
@@ -562,6 +605,11 @@ object WebBundlePreparer {
         // 3. Common web & Android mipmap icon filenames
         candidatePaths += listOf(
             "app/src/main/ic_launcher-playstore.png",
+            "android/app/src/main/ic_launcher-playstore.png",
+            "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
+            "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.webp",
+            "android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png",
+            "android/app/src/main/res/mipmap-xhdpi/ic_launcher.png",
             "app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
             "app/src/main/res/mipmap-xxxhdpi/ic_launcher.webp",
             "app/src/main/res/mipmap-xxhdpi/ic_launcher.png",
@@ -636,7 +684,8 @@ object WebBundlePreparer {
         }
 
         // 1b. Check AndroidManifest.xml <uses-permission> if present
-        (entries["app/src/main/AndroidManifest.xml"] ?: entries["src/main/AndroidManifest.xml"])?.let { manifestBytes ->
+        (entries["app/src/main/AndroidManifest.xml"] ?: entries["src/main/AndroidManifest.xml"]
+            ?: entries["android/app/src/main/AndroidManifest.xml"])?.let { manifestBytes ->
             val xml = manifestBytes.toString(Charsets.UTF_8)
             if (xml.contains("android.permission.CAMERA")) cam = true
             if (xml.contains("android.permission.RECORD_AUDIO")) mic = true

@@ -200,8 +200,8 @@ object RemoteBuildServerClient {
     }
 
     /**
-     * Downloads an APK triggered from an authenticated in-app WebView Cloud Builder
-     * (e.g., apkbuilder.poodtv.com) using active session cookies and saves it into XD AI Studio.
+     * Downloads a compiled APK from a direct download URL (with optional
+     * session cookies) and saves it into XD AI Studio.
      */
     suspend fun downloadRemoteWebApkWithCookies(
         context: Context,

@@ -1,0 +1,78 @@
+Copyright (c) 2026 XD Jibon Mahmud (XD4RK-W4RR10R)
+All rights reserved, except for the limited permissions granted below.
+
+This license applies to GAISZip2Apk (XD AI Studio) and all versions
+of it in this repository.
+
+PERMITTED USE
+
+You may view the source code, download a copy from the official
+repository, and run it for your own personal, non-commercial use.
+Apps you build with GAISZip2Apk from your own projects are yours.
+
+You may also copy, modify, and use the source code, in whole or in
+part, in your own non-commercial project, but only if every
+condition in the "MANDATORY AUTHOR CREDIT" section below is met.
+
+MANDATORY AUTHOR CREDIT
+
+Anyone who copies this code or uses it in their own project MUST
+give clear and prominent credit to the original author. The credit
+must appear in the project's README or documentation, in any
+about/credits screen the project has, and in every source file that
+contains copied or derived code. The credit must read:
+
+  Based on GAISZip2Apk by XD Jibon Mahmud
+  (XD4RK-W4RR10R)
+  https://github.com/XD4RK-W4RR10R/GAISZip2Apk
+
+In addition:
+
+  * all copyright, author, and license notices from the original
+    code must be kept intact and must not be removed, altered, or
+    obscured;
+  * any changes made to the original code must be clearly stated;
+  * the original author must not be presented as endorsing the new
+    project; and
+  * nobody may claim authorship of the original software or present
+    the original work as their own; giving credit does not transfer
+    ownership of the original software to anyone else.
+
+If the mandatory author credit is missing, incomplete, hidden, or
+removed, the permission to copy or use the code in another project
+does not apply and automatically terminates.
+
+RESTRICTIONS
+
+Without prior written permission from the copyright holder, you may
+not:
+
+  * sell, rent, lease, or commercially exploit the software or a
+    derivative work;
+  * redistribute or publish the software, modified or unmodified,
+    as a standalone tool or as substantially the same product;
+  * create, publish, or distribute an identical or substantially
+    identical copy, clone, replica, or remake of this tool --
+    including its code, name, banner, menu, profile structure, or
+    overall presentation -- whether by copying the code or by
+    rewriting it to imitate this tool; permitted reuse in another
+    project must be part of a genuinely different project, not a
+    same-purpose clone of this tool;
+  * sublicense the software or grant others rights beyond those
+    granted in this license; or
+  * use the software's name, banner, or author information in a way
+    that suggests the original author created or endorses your
+    project.
+
+All rights not expressly granted in this license are reserved by the
+copyright holder.
+
+DISCLAIMER
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND
+NON-INFRINGEMENT. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE
+FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM, OUT OF, OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

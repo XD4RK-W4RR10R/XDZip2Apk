@@ -51,6 +51,72 @@ object AndroidProjectGenerator {
         }
     }
 
+    internal fun isSecretFileName(path: String): Boolean {
+        val base = path.replace('\\', '/').substringAfterLast('/').lowercase()
+        return base == ".env" ||
+            base.startsWith(".env.") ||
+            base.endsWith(".keystore") ||
+            base.endsWith(".jks") ||
+            base.startsWith("id_rsa") ||
+            base.startsWith("credentials")
+    }
+
+    private fun sanitizeYamlSingleQuoted(value: String): String =
+        value.replace("\r", "").replace("\n", " ").replace("'", "''")
+
+    private fun sanitizeYamlDoubleQuoted(value: String): String =
+        value.replace("\r", "").replace("\n", " ")
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("$", "")
+            .replace("`", "")
+
+    private fun sanitizeReleaseTag(rawTag: String, versionName: String): String {
+        val cleaned = rawTag.trim()
+            .replace(Regex("[^A-Za-z0-9._/-]"), "-")
+            .replace(Regex("\\.{2,}"), ".")
+            .trim('.', '/', '-')
+        if (cleaned.isNotBlank()) return cleaned
+        val version = versionName.trim()
+            .replace(Regex("[^A-Za-z0-9._-]"), "-")
+            .trim('.', '-')
+            .ifBlank { "1.0.0" }
+        return "v$version"
+    }
+
+    private fun safeHexColor(raw: String, fallback: String): String {
+        val value = raw.trim()
+        return if (Regex("^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$").matches(value)) value else fallback
+    }
+
+    private fun detectNativeKind(entries: List<GeneratedFile>): String {
+        val paths = entries.map { it.path.replace('\\', '/') }
+        val hasAndroidDir = paths.any { it.startsWith("android/") || it.contains("/android/") }
+        if (!hasAndroidDir) return "GRADLE"
+        val hasPubspec = paths.any { it.substringAfterLast('/').equals("pubspec.yaml", true) && it.count { ch -> ch == '/' } <= 1 }
+        if (hasPubspec) return "FLUTTER"
+        val hasCapacitorConfig = paths.any {
+            it.substringAfterLast('/').lowercase().startsWith("capacitor.config.") && it.count { ch -> ch == '/' } <= 1
+        }
+        if (hasCapacitorConfig) return "CAPACITOR"
+        val packageJson = entries.firstOrNull {
+            it.path.substringAfterLast('/').equals("package.json", true) && it.path.count { ch -> ch == '/' } <= 1
+        }?.bytes?.toString(Charsets.UTF_8).orEmpty()
+        if (packageJson.contains("\"react-native\"")) return "REACT_NATIVE"
+        return "GRADLE"
+    }
+
+    private fun detectNativeBuildDir(entries: List<GeneratedFile>): String {
+        val paths = entries.map { it.path.replace('\\', '/').lowercase() }
+        val hasRootGradleProject = paths.any {
+            it == "settings.gradle.kts" || it == "settings.gradle" || it == "gradlew"
+        }
+        val hasAndroidGradleProject = paths.any {
+            it == "android/settings.gradle.kts" || it == "android/settings.gradle" || it == "android/gradlew"
+        }
+        return if (!hasRootGradleProject && hasAndroidGradleProject) "android" else "."
+    }
+
     fun inspectZipSummary(context: Context, uri: Uri): ZipInspectionResult {
         var count = 0
         var hasRootDistIndex = false
@@ -58,6 +124,12 @@ object AndroidProjectGenerator {
         var hasAnyIndexHtml = false
         var hasAppGradle = false
         var hasAndroidManifest = false
+        var hasSettingsGradle = false
+        var hasRootBuildGradle = false
+        var hasPubspec = false
+        var hasAndroidDir = false
+        var hasCapacitorConfig = false
+        var packageJsonText = ""
 
         val stream = if (uri.scheme == "file" && uri.path != null) {
             java.io.File(uri.path!!).inputStream()
@@ -68,8 +140,8 @@ object AndroidProjectGenerator {
             ZipInputStream(input).use { zis ->
                 var entry: ZipEntry? = zis.nextEntry
                 while (entry != null) {
-                    val name = entry.name.trimStart('/')
-                    if (!entry.isDirectory && !name.startsWith("__MACOSX") && !name.contains("node_modules/")) {
+                    val name = entry.name.replace('\\', '/').trimStart('/')
+                    if (!entry.isDirectory && !isSecretFileName(name) && !name.startsWith("__MACOSX") && !name.contains("node_modules/")) {
                         count++
                         if (name.endsWith("app/build.gradle.kts", ignoreCase = true) ||
                             name.endsWith("app/build.gradle", ignoreCase = true)
@@ -81,6 +153,29 @@ object AndroidProjectGenerator {
                         }
                         if (name.endsWith("package.json", ignoreCase = true) && name.count { it == '/' } <= 1) {
                             hasPackageJson = true
+                            packageJsonText = runCatching {
+                                zis.readBytes().take(512 * 1024).toByteArray().toString(Charsets.UTF_8)
+                            }.getOrDefault("")
+                        }
+                        val baseName = name.substringAfterLast('/')
+                        if ((baseName.equals("settings.gradle.kts", true) || baseName.equals("settings.gradle", true)) &&
+                            name.count { it == '/' } <= 2
+                        ) {
+                            hasSettingsGradle = true
+                        }
+                        if ((baseName.equals("build.gradle.kts", true) || baseName.equals("build.gradle", true)) &&
+                            name.count { it == '/' } <= 1
+                        ) {
+                            hasRootBuildGradle = true
+                        }
+                        if (baseName.equals("pubspec.yaml", true) && name.count { it == '/' } <= 1) {
+                            hasPubspec = true
+                        }
+                        if (name.startsWith("android/") || name.contains("/android/")) {
+                            hasAndroidDir = true
+                        }
+                        if (baseName.lowercase().startsWith("capacitor.config.") && name.count { it == '/' } <= 1) {
+                            hasCapacitorConfig = true
                         }
                         if (name.contains("dist/index.html", ignoreCase = true) ||
                             name.contains("build/index.html", ignoreCase = true)
@@ -97,9 +192,17 @@ object AndroidProjectGenerator {
             }
         }
 
-        val isNative = hasAppGradle && hasAndroidManifest
+        val isFlutter = hasPubspec && hasAndroidDir
+        val isReactNative = hasAndroidDir && packageJsonText.contains("\"react-native\"")
+        val isCapacitor = hasCapacitorConfig && hasAndroidDir
+        val isNative = (hasAppGradle && hasAndroidManifest) ||
+            (hasSettingsGradle && (hasAppGradle || hasRootBuildGradle || hasAndroidManifest)) ||
+            isFlutter || isReactNative || isCapacitor
         val isNode = !isNative && hasPackageJson && !hasRootDistIndex
         val note = when {
+            isFlutter -> "Native Flutter project (compiles APK & AAB)"
+            isReactNative -> "Native React Native project (compiles APK & AAB)"
+            isCapacitor -> "Native Capacitor project (compiles APK & AAB)"
             isNative -> "Native Android Gradle project (compiles Kotlin/Compose APK & AAB)"
             isNode -> "AI Studio / Node project (auto-builds with Vite/npm)"
             hasRootDistIndex -> "Pre-built dist/ bundle"
@@ -129,9 +232,14 @@ object AndroidProjectGenerator {
                 files.clear()
                 files += GeneratedFile(
                     path = ".github/workflows/apkforge-release.yml",
-                    bytes = buildWorkflowYaml(config, detectedGradle).toByteArray(Charsets.UTF_8)
+                    bytes = buildWorkflowYaml(
+                        config,
+                        detectedGradle,
+                        nativeKind = detectNativeKind(rawNativeEntries),
+                        nativeBuildDir = detectNativeBuildDir(rawNativeEntries)
+                    ).toByteArray(Charsets.UTF_8)
                 )
-                files += syncNativeStringsAppName(rawNativeEntries, config.appName)
+                files += syncNativeProjectConfig(rawNativeEntries, config)
                 if (config.signingMode == SigningMode.CUSTOM_KEYSTORE && config.keystoreUriString.isNotBlank()) {
                     loadRawUriBytes(context, config.keystoreUriString)?.let { ksBytes ->
                         files += GeneratedFile(
@@ -196,7 +304,7 @@ object AndroidProjectGenerator {
 
         files += GeneratedFile(
             path = "app/proguard-rules.pro",
-            bytes = "# ProGuard rules for ${config.appName}\n".toByteArray(Charsets.UTF_8)
+            bytes = "# ProGuard rules for ${config.appName.replace(Regex("\\s+"), " ")}\n".toByteArray(Charsets.UTF_8)
         )
 
         // 4. Custom Keystore if uploaded
@@ -210,10 +318,13 @@ object AndroidProjectGenerator {
             }
         }
 
+        // Decode the icon first so the manifest reference always matches the emitted file.
+        val iconPngBytes = loadScaledIconPng(context, config.iconUriString)
+
         // 5. AndroidManifest.xml
         files += GeneratedFile(
             path = "app/src/main/AndroidManifest.xml",
-            bytes = buildManifestXml(config).toByteArray(Charsets.UTF_8)
+            bytes = buildManifestXml(config, hasCustomIcon = iconPngBytes != null).toByteArray(Charsets.UTF_8)
         )
 
         // 6. Resources
@@ -232,8 +343,8 @@ object AndroidProjectGenerator {
             bytes = """
                 <?xml version="1.0" encoding="utf-8"?>
                 <resources>
-                    <color name="colorPrimary">${config.accentHex}</color>
-                    <color name="colorSplash">${config.splashBgHex}</color>
+                    <color name="colorPrimary">${safeHexColor(config.accentHex, "#00D084")}</color>
+                    <color name="colorSplash">${safeHexColor(config.splashBgHex, "#0B111E")}</color>
                 </resources>
             """.trimIndent().toByteArray(Charsets.UTF_8)
         )
@@ -251,7 +362,6 @@ object AndroidProjectGenerator {
         )
 
         // 7. Custom Icon (or fallback)
-        val iconPngBytes = loadScaledIconPng(context, config.iconUriString)
         if (iconPngBytes != null) {
             files += GeneratedFile(
                 path = "app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
@@ -300,7 +410,7 @@ object AndroidProjectGenerator {
         files += GeneratedFile(
             path = "README.md",
             bytes = """
-                # ${config.appName}
+                # ${config.appName.replace(Regex("\\s+"), " ")}
 
                 Generated with **XD AI Studio** — compiles Android APKs automatically via GitHub Actions and publishes them to **GitHub Releases**.
 
@@ -327,16 +437,23 @@ object AndroidProjectGenerator {
         }
     }
 
-    fun buildWorkflowYaml(config: AppBuildConfig, detectedGradleVersion: String? = null): String {
+    fun buildWorkflowYaml(
+        config: AppBuildConfig,
+        detectedGradleVersion: String? = null,
+        nativeKind: String = "GRADLE",
+        nativeBuildDir: String = "."
+    ): String {
         val isNativeZip = config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNativeAndroid
-        val rawAlias = config.keystoreAlias.ifBlank { "apkforge" }
+        val kind = nativeKind.uppercase().takeIf { it in setOf("GRADLE", "FLUTTER", "REACT_NATIVE", "CAPACITOR") } ?: "GRADLE"
+        val buildDir = if (nativeBuildDir == "android") "android" else "."
+        val rawAlias = config.keystoreAlias.replace("\r", "").replace("\n", "").trim().ifBlank { "apkforge" }
         val alias = if (isNativeZip && config.signingMode == SigningMode.AUTO_KEYSTORE && rawAlias == "apkforge") {
             "upload"
         } else {
             rawAlias
         }
-        val storePass = config.keystoreStorePass.ifBlank { "android" }
-        val keyPass = config.keystoreKeyPass.ifBlank { "android" }
+        val storePass = config.keystoreStorePass.replace("\r", "").replace("\n", "").ifBlank { "android" }
+        val keyPass = config.keystoreKeyPass.replace("\r", "").replace("\n", "").ifBlank { "android" }
         val gradleVersion = detectedGradleVersion ?: if (isNativeZip) "9.3.1" else "8.10.2"
 
         val gradleTasks = when (config.buildTarget) {
@@ -345,7 +462,7 @@ object AndroidProjectGenerator {
             BuildTarget.RELEASE_AAB_AND_APK -> "assembleRelease bundleRelease"
         }
 
-        val tagBase = config.releaseTag.trim().ifEmpty { "v${config.versionName}" }
+        val tagBase = sanitizeReleaseTag(config.releaseTag, config.versionName)
 
         val nodeBuildStep = if (config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNodeProject && !isNativeZip) {
             """
@@ -357,7 +474,7 @@ object AndroidProjectGenerator {
                   - name: Build Web Project to Android Assets
                     run: |
                       cd web-src
-                      npm install
+                      if [ -f package-lock.json ]; then npm ci --no-audit --no-fund || npm install --no-audit --no-fund; else npm install --no-audit --no-fund; fi
                       npx vite build --base=./ || npm run build -- --base=./ || npm run build
                       mkdir -p ../app/src/main/assets
                       if [ -d dist ]; then
@@ -371,6 +488,44 @@ object AndroidProjectGenerator {
                         sed -i 's|src="/|src="./|g; s|href="/|href="./|g' ../app/src/main/assets/index.html
                       fi
             """.trimEnd()
+        } else ""
+
+        val nativePreBuildStep = if (isNativeZip) {
+            when (kind) {
+                "FLUTTER" -> """
+                  - name: Set up Flutter
+                    uses: subosito/flutter-action@v2
+                    with:
+                      channel: stable
+                      cache: true
+
+                  - name: Flutter Pub Get
+                    run: flutter pub get
+                """.trimEnd()
+                "REACT_NATIVE" -> """
+                  - name: Set up Node.js for React Native
+                    uses: actions/setup-node@v5
+                    with:
+                      node-version: '20'
+
+                  - name: Install React Native Dependencies
+                    run: |
+                      if [ -f package-lock.json ]; then npm ci --no-audit --no-fund || npm install --no-audit --no-fund; else npm install --no-audit --no-fund; fi
+                """.trimEnd()
+                "CAPACITOR" -> """
+                  - name: Set up Node.js for Capacitor
+                    uses: actions/setup-node@v5
+                    with:
+                      node-version: '20'
+
+                  - name: Build Web App and Sync Capacitor Android
+                    run: |
+                      if [ -f package-lock.json ]; then npm ci --no-audit --no-fund || npm install --no-audit --no-fund; else npm install --no-audit --no-fund; fi
+                      npm run build --if-present
+                      if [ -x ./node_modules/.bin/cap ]; then ./node_modules/.bin/cap sync android; else npx --yes @capacitor/cli sync android; fi
+                """.trimEnd()
+                else -> ""
+            }
         } else ""
 
         val sdkToolsStep = if (isNativeZip) {
@@ -392,32 +547,23 @@ object AndroidProjectGenerator {
                       fi
                       if [ -f app/release-keystore.jks ] && [ ! -f my-upload-key.jks ]; then
                         cp app/release-keystore.jks my-upload-key.jks
-                      elif [ ! -f my-upload-key.jks ]; then
-                        keytool -genkeypair -noprompt -keystore my-upload-key.jks -storepass "$storePass" -alias "$alias" -keypass "$keyPass" -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=XDAIStudio, OU=Mobile, O=XDAIStudio, C=US"
                       fi
-                      echo "KEYSTORE_PATH=${'$'}GITHUB_WORKSPACE/my-upload-key.jks" >> "${'$'}GITHUB_ENV"
-                      echo "STORE_PASSWORD=$storePass" >> "${'$'}GITHUB_ENV"
-                      echo "KEY_PASSWORD=$keyPass" >> "${'$'}GITHUB_ENV"
             """.trimEnd()
         } else ""
 
         val signingStep = when (config.signingMode) {
             SigningMode.GITHUB_SECRETS -> """
                   - name: Decode Signing Keystore from GitHub Secrets
+                    env:
+                      KEYSTORE_BASE64: ${'$'}{{ secrets.KEYSTORE_BASE64 }}
                     run: |
                       mkdir -p app
-                      if [ -n "${'$'}{{ secrets.KEYSTORE_BASE64 }}" ]; then
-                        echo "${'$'}{{ secrets.KEYSTORE_BASE64 }}" | base64 -d > app/release-keystore.jks
-                        cp app/release-keystore.jks my-upload-key.jks
-                      elif [ ! -f app/release-keystore.jks ]; then
-                        keytool -genkeypair -v \
-                          -keystore app/release-keystore.jks \
-                          -alias "$alias" \
-                          -keyalg RSA -keysize 2048 -validity 10000 \
-                          -storepass "$storePass" \
-                          -keypass "$keyPass" \
-                          -dname "CN=XDAIStudio, OU=Mobile, O=XDAIStudio, L=Cloud, ST=Cloud, C=US"
+                      if [ -z "${'$'}KEYSTORE_BASE64" ]; then
+                        echo "::error::KEYSTORE_BASE64 secret is missing. Add KEYSTORE_BASE64 (base64-encoded .jks) in repository Settings > Secrets and variables > Actions, or switch signing mode to Auto Keystore."
+                        exit 1
                       fi
+                      printf '%s' "${'$'}KEYSTORE_BASE64" | base64 -d > app/release-keystore.jks
+                      cp app/release-keystore.jks my-upload-key.jks
             ${if (nativeExtraKeystoreInit.isNotEmpty()) "\n$nativeExtraKeystoreInit" else ""}
             """.trimEnd()
             SigningMode.CUSTOM_KEYSTORE -> """
@@ -430,10 +576,10 @@ object AndroidProjectGenerator {
                         echo "Custom keystore not found, generating fallback keystore"
                         keytool -genkeypair -v \
                           -keystore app/release-keystore.jks \
-                          -alias "$alias" \
+                          -alias "${'$'}KS_ALIAS" \
                           -keyalg RSA -keysize 2048 -validity 10000 \
-                          -storepass "$storePass" \
-                          -keypass "$keyPass" \
+                          -storepass "${'$'}KS_STORE_PASS" \
+                          -keypass "${'$'}KS_KEY_PASS" \
                           -dname "CN=XDAIStudio, OU=Mobile, O=XDAIStudio, L=Cloud, ST=Cloud, C=US"
                       fi
             ${if (nativeExtraKeystoreInit.isNotEmpty()) "\n$nativeExtraKeystoreInit" else ""}
@@ -445,10 +591,10 @@ object AndroidProjectGenerator {
                       if [ ! -f app/release-keystore.jks ]; then
                         keytool -genkeypair -v \
                           -keystore app/release-keystore.jks \
-                          -alias "$alias" \
+                          -alias "${'$'}KS_ALIAS" \
                           -keyalg RSA -keysize 2048 -validity 10000 \
-                          -storepass "$storePass" \
-                          -keypass "$keyPass" \
+                          -storepass "${'$'}KS_STORE_PASS" \
+                          -keypass "${'$'}KS_KEY_PASS" \
                           -dname "CN=XDAIStudio, OU=Mobile, O=XDAIStudio, L=Cloud, ST=Cloud, C=US"
                       fi
             ${if (nativeExtraKeystoreInit.isNotEmpty()) "\n$nativeExtraKeystoreInit" else ""}
@@ -458,18 +604,19 @@ object AndroidProjectGenerator {
         val buildRunBlock = if (isNativeZip) {
             """
                     run: |
+                      cd "$buildDir"
                       chmod +x ./gradlew 2>/dev/null || true
-                      KS_PATH="${'$'}PWD/app/release-keystore.jks"
-                      KS_PASS="${'$'}{KEYSTORE_PASSWORD:-$storePass}"
-                      KS_ALIAS="${'$'}{KEY_ALIAS:-$alias}"
-                      K_PASS="${'$'}{KEY_PASSWORD:-$keyPass}"
+                      KS_PATH="${'$'}GITHUB_WORKSPACE/app/release-keystore.jks"
+                      KS_PASS="${'$'}{KEYSTORE_PASSWORD:-${'$'}KS_STORE_PASS}"
+                      KS_ALIAS_VALUE="${'$'}{KEY_ALIAS:-${'$'}KS_ALIAS}"
+                      K_PASS="${'$'}{KEY_PASSWORD:-${'$'}KS_KEY_PASS}"
                       if [ -f ./gradlew ]; then
                         ./gradlew $gradleTasks --no-daemon --no-parallel --max-workers=2 --no-configuration-cache \
                           -Dkotlin.compiler.execution.strategy=in-process -Pksp.incremental=false \
                           -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Djava.awt.headless=true -Dfile.encoding=UTF-8" \
                           -Pandroid.injected.signing.store.file="${'$'}KS_PATH" \
                           -Pandroid.injected.signing.store.password="${'$'}KS_PASS" \
-                          -Pandroid.injected.signing.key.alias="${'$'}KS_ALIAS" \
+                          -Pandroid.injected.signing.key.alias="${'$'}KS_ALIAS_VALUE" \
                           -Pandroid.injected.signing.key.password="${'$'}K_PASS"
                       else
                         gradle $gradleTasks --no-daemon --no-parallel --max-workers=2 --no-configuration-cache \
@@ -477,52 +624,74 @@ object AndroidProjectGenerator {
                           -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Djava.awt.headless=true -Dfile.encoding=UTF-8" \
                           -Pandroid.injected.signing.store.file="${'$'}KS_PATH" \
                           -Pandroid.injected.signing.store.password="${'$'}KS_PASS" \
-                          -Pandroid.injected.signing.key.alias="${'$'}KS_ALIAS" \
+                          -Pandroid.injected.signing.key.alias="${'$'}KS_ALIAS_VALUE" \
                           -Pandroid.injected.signing.key.password="${'$'}K_PASS"
                       fi
             """.trimEnd()
         } else {
             """
-                    run: gradle $gradleTasks --no-daemon --no-parallel --max-workers=2 --no-configuration-cache
+                    run: |
+                      export KEYSTORE_PASSWORD="${'$'}{KEYSTORE_PASSWORD:-${'$'}KS_STORE_PASS}"
+                      export KEY_ALIAS="${'$'}{KEY_ALIAS:-${'$'}KS_ALIAS}"
+                      export KEY_PASSWORD="${'$'}{KEY_PASSWORD:-${'$'}KS_KEY_PASS}"
+                      gradle $gradleTasks --no-daemon --no-parallel --max-workers=2 --no-configuration-cache
             """.trimEnd()
         }
 
-        val gradleEnvBlock = when {
-            config.signingMode == SigningMode.GITHUB_SECRETS && isNativeZip -> """
+        val gradleEnvBlock = if (config.signingMode == SigningMode.GITHUB_SECRETS) {
+            """
                     env:
                       JAVA_TOOL_OPTIONS: "-Djava.awt.headless=true"
-                      KEYSTORE_PASSWORD: ${'$'}{{ secrets.KEYSTORE_PASSWORD || 'android' }}
-                      KEY_ALIAS: ${'$'}{{ secrets.KEY_ALIAS || '$alias' }}
-                      KEY_PASSWORD: ${'$'}{{ secrets.KEY_PASSWORD || 'android' }}
+                      KEYSTORE_PATH: ${'$'}{{ github.workspace }}/app/release-keystore.jks
+                      KEYSTORE_PASSWORD: ${'$'}{{ secrets.KEYSTORE_PASSWORD }}
+                      KEY_ALIAS: ${'$'}{{ secrets.KEY_ALIAS }}
+                      KEY_PASSWORD: ${'$'}{{ secrets.KEY_PASSWORD }}
             """.trimEnd()
-            config.signingMode == SigningMode.GITHUB_SECRETS -> """
-                    env:
-                      KEYSTORE_PASSWORD: ${'$'}{{ secrets.KEYSTORE_PASSWORD || 'android' }}
-                      KEY_ALIAS: ${'$'}{{ secrets.KEY_ALIAS || '$alias' }}
-                      KEY_PASSWORD: ${'$'}{{ secrets.KEY_PASSWORD || 'android' }}
-            """.trimEnd()
-            isNativeZip -> """
+        } else {
+            """
                     env:
                       JAVA_TOOL_OPTIONS: "-Djava.awt.headless=true"
+                      KEYSTORE_PATH: ${'$'}{{ github.workspace }}/app/release-keystore.jks
+                      KEYSTORE_PASSWORD: '${sanitizeYamlSingleQuoted(storePass)}'
+                      KEY_ALIAS: '${sanitizeYamlSingleQuoted(alias)}'
+                      KEY_PASSWORD: '${sanitizeYamlSingleQuoted(keyPass)}'
             """.trimEnd()
-            else -> ""
         }
+
+        val aabCheck = if (config.buildTarget == BuildTarget.RELEASE_AAB_AND_APK) {
+            """
+                      if ! compgen -G "release-dist/*.aab" > /dev/null; then
+                        echo "::error::No AAB artifact was produced for the APK + AAB build target"
+                        exit 1
+                      fi
+            """.trimEnd()
+        } else ""
 
         val collectStep = """
-                  - name: Collect & Ensure Auto-Signed Artifacts
+                  - name: Collect & Verify Signed Artifacts
                     run: |
                       mkdir -p release-dist
-                      find . -path "*/build/outputs/apk/*.apk" -exec cp {} release-dist/ \; 2>/dev/null || true
-                      find . -path "*/build/outputs/apk/*/*.apk" -exec cp {} release-dist/ \; 2>/dev/null || true
-                      find . -path "*/build/outputs/bundle/*/*.aab" -exec cp {} release-dist/ \; 2>/dev/null || true
+                      find . -type f -path "*/build/outputs/apk/*" -name "*.apk" ! -path "*/androidTest/*" ! -iname "*androidTest*" -exec cp {} release-dist/ \; 2>/dev/null || true
+                      find . -type f -path "*/build/outputs/bundle/*" -name "*.aab" -exec cp {} release-dist/ \; 2>/dev/null || true
                       APKSIGNER="${'$'}(find "${'$'}{ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)"
                       for apk in release-dist/*unsigned*.apk; do
                         [ -f "${'$'}apk" ] || continue
                         if [ -n "${'$'}APKSIGNER" ] && [ -f app/release-keystore.jks ]; then
                           signed="${'$'}{apk/-unsigned/-signed}"
-                          "${'$'}APKSIGNER" sign --ks app/release-keystore.jks --ks-key-alias "$alias" --ks-pass "pass:$storePass" --key-pass "pass:$keyPass" --out "${'$'}signed" "${'$'}apk" && rm -f "${'$'}apk"
+                          "${'$'}APKSIGNER" sign --ks app/release-keystore.jks --ks-key-alias "${'$'}KS_ALIAS" --ks-pass "pass:${'$'}KS_STORE_PASS" --key-pass "pass:${'$'}KS_KEY_PASS" --out "${'$'}signed" "${'$'}apk" && rm -f "${'$'}apk"
                         fi
                       done
+                      if ! compgen -G "release-dist/*.apk" > /dev/null; then
+                        echo "::error::No APK artifact was produced"
+                        exit 1
+                      fi
+            ${if (aabCheck.isNotEmpty()) "$aabCheck\n" else ""}                      if [ -n "${'$'}APKSIGNER" ]; then
+                        for apk in release-dist/*.apk; do
+                          "${'$'}APKSIGNER" verify --verbose "${'$'}apk"
+                        done
+                      else
+                        echo "::warning::apksigner not found; skipping APK signature verification"
+                      fi
                       ls -lh release-dist/
         """.trimEnd()
 
@@ -542,10 +711,14 @@ object AndroidProjectGenerator {
             jobs:
               build-apk:
                 runs-on: ubuntu-latest
+                env:
+                  KS_ALIAS: '${sanitizeYamlSingleQuoted(alias)}'
+                  KS_STORE_PASS: '${sanitizeYamlSingleQuoted(storePass)}'
+                  KS_KEY_PASS: '${sanitizeYamlSingleQuoted(keyPass)}'
                 steps:
                   - name: Checkout Source
                     uses: actions/checkout@v5
-            ${if (nodeBuildStep.isNotEmpty()) "\n$nodeBuildStep\n" else ""}
+            ${if (nodeBuildStep.isNotEmpty()) "\n$nodeBuildStep\n" else ""}${if (nativePreBuildStep.isNotEmpty()) "\n$nativePreBuildStep\n" else ""}
                   - name: Set up JDK $javaVersion
                     uses: actions/setup-java@v5
                     with:
@@ -563,15 +736,16 @@ object AndroidProjectGenerator {
             $signingStep
 
                   - name: Build Android Package
-            ${if (gradleEnvBlock.isNotEmpty()) "$gradleEnvBlock\n" else ""}$buildRunBlock
+            $gradleEnvBlock
+            $buildRunBlock
 
             $collectStep
 
                   - name: Publish GitHub Release
                     uses: softprops/action-gh-release@v2
                     with:
-                      tag_name: $tagBase-b${'$'}{{ github.run_number }}
-                      name: "${escapeKotlinString(config.appName)} ${config.versionName} (Build #${'$'}{{ github.run_number }})"
+                      tag_name: "$tagBase-b${'$'}{{ github.run_number }}"
+                      name: "${sanitizeYamlDoubleQuoted(config.appName)} ${sanitizeYamlDoubleQuoted(config.versionName)} (Build #${'$'}{{ github.run_number }})"
                       body: |
                         Automated ${if (isNativeZip) "Native Android" else "Android"} build generated by **XD AI Studio** via GitHub Actions.
                         - **Package:** `${sanitizePackageName(config.packageName)}`
@@ -582,9 +756,11 @@ object AndroidProjectGenerator {
         """.trimIndent()
     }
 
+
     private fun detectNativeGradleVersion(entries: List<GeneratedFile>): String {
         val wrapperProps = entries.firstOrNull {
-            it.path.equals("gradle/wrapper/gradle-wrapper.properties", ignoreCase = true)
+            it.path.equals("gradle/wrapper/gradle-wrapper.properties", ignoreCase = true) ||
+                it.path.equals("android/gradle/wrapper/gradle-wrapper.properties", ignoreCase = true)
         }?.bytes?.toString(Charsets.UTF_8)
         if (wrapperProps != null) {
             val m = Regex("""gradle-(\d+\.\d+(?:\.\d+)?)-(?:bin|all)\.zip""").find(wrapperProps)
@@ -592,13 +768,15 @@ object AndroidProjectGenerator {
             if (!ver.isNullOrBlank()) return ver
         }
         val libsToml = entries.firstOrNull {
-            it.path.equals("gradle/libs.versions.toml", ignoreCase = true)
+            it.path.equals("gradle/libs.versions.toml", ignoreCase = true) ||
+                it.path.equals("android/gradle/libs.versions.toml", ignoreCase = true)
         }?.bytes?.toString(Charsets.UTF_8)
         if (libsToml != null && Regex("""agp\s*=\s*["']9\.""").containsMatchIn(libsToml)) {
             return "9.3.1"
         }
         val rootBuild = entries.firstOrNull {
-            it.path.equals("build.gradle.kts", ignoreCase = true) || it.path.equals("build.gradle", ignoreCase = true)
+            it.path.equals("build.gradle.kts", ignoreCase = true) || it.path.equals("build.gradle", ignoreCase = true) ||
+                it.path.equals("android/build.gradle.kts", ignoreCase = true) || it.path.equals("android/build.gradle", ignoreCase = true)
         }?.bytes?.toString(Charsets.UTF_8)
         if (rootBuild != null && Regex("""com\.android\.application["')]\s*version\s*["']9\.""").containsMatchIn(rootBuild)) {
             return "9.3.1"
@@ -606,30 +784,69 @@ object AndroidProjectGenerator {
         return "8.10.2"
     }
 
-    private fun syncNativeStringsAppName(entries: List<GeneratedFile>, appName: String): List<GeneratedFile> {
-        val cleanName = appName.trim()
-        if (cleanName.isBlank()) return entries
+    private fun syncNativeProjectConfig(entries: List<GeneratedFile>, config: AppBuildConfig): List<GeneratedFile> {
+        val cleanName = config.appName.trim()
+        val pkg = sanitizePackageName(config.packageName)
+        val versionName = config.versionName.trim()
+            .filterNot { it == '"' || it == '\'' || it == '\\' || it == '\r' || it == '\n' }
+            .ifBlank { "1.0.0" }
+        val versionCode = config.versionCode.coerceAtLeast(1)
         return entries.map { file ->
-            if (file.path.equals("app/src/main/res/values/strings.xml", ignoreCase = true)) {
-                val xml = file.bytes.toString(Charsets.UTF_8)
-                val updated = xml.replace(
-                    Regex("""(<string\s+name\s*=\s*["']app_name["'][^>]*>)([^<]*)(</string>)""")
-                ) { m -> "${m.groupValues[1]}${escapeXml(cleanName)}${m.groupValues[3]}" }
-                file.copy(bytes = updated.toByteArray(Charsets.UTF_8))
-            } else {
-                file
+            val path = file.path.replace('\\', '/')
+            when {
+                path.endsWith("src/main/res/values/strings.xml", ignoreCase = true) && cleanName.isNotBlank() -> {
+                    val xml = file.bytes.toString(Charsets.UTF_8)
+                    val updated = xml.replace(
+                        Regex("""(<string\s+name\s*=\s*["']app_name["'][^>]*>)([^<]*)(</string>)""")
+                    ) { m -> "${m.groupValues[1]}${escapeXml(cleanName)}${m.groupValues[3]}" }
+                    file.copy(bytes = updated.toByteArray(Charsets.UTF_8))
+                }
+                Regex("""(?i)(^|.*/)app/build\.gradle(\.kts)?$""").matches(path) -> {
+                    var text = file.bytes.toString(Charsets.UTF_8)
+                    // applicationId (Kotlin DSL: applicationId = "x" / Groovy: applicationId "x")
+                    text = text.replaceFirst(
+                        Regex("""(?m)^([ \t]*applicationId[ \t]*(?:=[ \t]*)?)["'][^"']*["']""")
+                    ) { m -> "${m.groupValues[1]}\"$pkg\"" }
+                    // versionName literal only; leaves flutterVersionName / variable references untouched
+                    text = text.replaceFirst(
+                        Regex("""(?m)^([ \t]*versionName[ \t]*(?:=[ \t]*)?)["'][^"']*["']""")
+                    ) { m -> "${m.groupValues[1]}\"$versionName\"" }
+                    // versionCode literal only; leaves flutterVersionCode.toInteger() etc. untouched
+                    text = text.replaceFirst(
+                        Regex("""(?m)^([ \t]*versionCode[ \t]*(?:=[ \t]*)?)\d+""")
+                    ) { m -> "${m.groupValues[1]}$versionCode" }
+                    file.copy(bytes = text.toByteArray(Charsets.UTF_8))
+                }
+                path.equals("pubspec.yaml", ignoreCase = true) -> {
+                    // Flutter reads versionName/versionCode from pubspec version: x.y.z+code
+                    val text = file.bytes.toString(Charsets.UTF_8)
+                    val updated = text.replaceFirst(
+                        Regex("""(?m)^version:[ \t]*[^\r\n]*"""),
+                        "version: $versionName+$versionCode"
+                    )
+                    file.copy(bytes = updated.toByteArray(Charsets.UTF_8))
+                }
+                else -> file
             }
         }
     }
 
     private fun buildAppGradle(pkg: String, config: AppBuildConfig): String {
-        val admobDep = if (config.admobAppId.isNotBlank()) {
+        val hasAdMobUnit = config.admobAppId.isNotBlank() &&
+            (config.admobBannerId.isNotBlank() || config.admobInterstitialId.isNotBlank())
+        val admobDep = if (hasAdMobUnit) {
             "\n            implementation(\"com.google.android.gms:play-services-ads:23.6.0\")"
         } else ""
 
-        val alias = escapeKotlinString(config.keystoreAlias.ifBlank { "apkforge" })
-        val storePass = escapeKotlinString(config.keystoreStorePass.ifBlank { "android" })
-        val keyPass = escapeKotlinString(config.keystoreKeyPass.ifBlank { "android" })
+        val alias = escapeKotlinString(
+            config.keystoreAlias.replace("\r", "").replace("\n", "").trim().ifBlank { "apkforge" }
+        )
+        val storePass = escapeKotlinString(
+            config.keystoreStorePass.replace("\r", "").replace("\n", "").ifBlank { "android" }
+        )
+        val keyPass = escapeKotlinString(
+            config.keystoreKeyPass.replace("\r", "").replace("\n", "").ifBlank { "android" }
+        )
 
         return """
         plugins {
@@ -645,7 +862,7 @@ object AndroidProjectGenerator {
                 applicationId = "$pkg"
                 minSdk = 24
                 targetSdk = 35
-                versionCode = ${config.versionCode}
+                versionCode = ${config.versionCode.coerceAtLeast(1)}
                 versionName = "${escapeKotlinString(config.versionName)}"
             }
 
@@ -691,8 +908,8 @@ object AndroidProjectGenerator {
     """.trimIndent()
     }
 
-    private fun buildManifestXml(config: AppBuildConfig): String {
-        val iconAttr = if (config.iconUriString.isNotBlank()) {
+    private fun buildManifestXml(config: AppBuildConfig, hasCustomIcon: Boolean): String {
+        val iconAttr = if (hasCustomIcon) {
             "@mipmap/ic_launcher"
         } else {
             "@drawable/ic_launcher"
@@ -720,7 +937,9 @@ object AndroidProjectGenerator {
             }
         }.joinToString("\n    ")
 
-        val admobMeta = if (config.admobAppId.isNotBlank()) {
+        val admobMeta = if (config.admobAppId.isNotBlank() &&
+            (config.admobBannerId.isNotBlank() || config.admobInterstitialId.isNotBlank())
+        ) {
             """
             <meta-data
                 android:name="com.google.android.gms.ads.APPLICATION_ID"
@@ -766,32 +985,97 @@ object AndroidProjectGenerator {
             SourceType.HTML_CODE, SourceType.PROJECT_ZIP -> "https://appassets.androidplatform.net/assets/index.html"
         }
 
-        val hasAdMob = config.admobAppId.isNotBlank() && config.admobBannerId.isNotBlank()
-        val admobImports = if (config.admobAppId.isNotBlank()) {
+        val accentHex = safeHexColor(config.accentHex, "#00D084")
+        val splashBgHex = safeHexColor(config.splashBgHex, "#0B111E")
+        val hasBanner = config.admobAppId.isNotBlank() && config.admobBannerId.isNotBlank()
+        val hasInterstitial = config.admobAppId.isNotBlank() && config.admobInterstitialId.isNotBlank()
+        val admobImports = if (hasBanner || hasInterstitial) {
+            buildString {
+                appendLine("import com.google.android.gms.ads.AdRequest")
+                if (hasBanner) {
+                    appendLine("import com.google.android.gms.ads.AdSize")
+                    appendLine("import com.google.android.gms.ads.AdView")
+                }
+                appendLine("import com.google.android.gms.ads.MobileAds")
+                if (hasInterstitial) {
+                    appendLine("import com.google.android.gms.ads.AdError")
+                    appendLine("import com.google.android.gms.ads.FullScreenContentCallback")
+                    appendLine("import com.google.android.gms.ads.LoadAdError")
+                    appendLine("import com.google.android.gms.ads.interstitial.InterstitialAd")
+                    appendLine("import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback")
+                }
+            }.trimEnd()
+        } else ""
+
+        val interstitialFields = if (hasInterstitial) {
             """
-            import com.google.android.gms.ads.AdRequest
-            import com.google.android.gms.ads.AdSize
-            import com.google.android.gms.ads.AdView
-            import com.google.android.gms.ads.MobileAds
+                private var interstitialAd: InterstitialAd? = null
+                private var interstitialShownThisSession = false
             """.trimIndent()
         } else ""
 
-        val admobSetup = if (hasAdMob) {
+        val interstitialMethods = if (hasInterstitial) {
             """
-                    MobileAds.initialize(this) {}
-                    val adView = AdView(this).apply {
-                        setAdSize(AdSize.BANNER)
-                        adUnitId = "${escapeKotlinString(config.admobBannerId.trim())}"
-                        loadAd(AdRequest.Builder().build())
-                    }
-                    rootLayout.addView(
-                        adView,
-                        LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.MATCH_PARENT,
-                            LinearLayout.LayoutParams.WRAP_CONTENT
-                        )
-                    )
+                private fun maybeShowInterstitial() {
+                    if (interstitialShownThisSession || !splashFinished || !firstPageFinished) return
+                    val ad = interstitialAd ?: return
+                    val prefs = getSharedPreferences("admob_frequency", MODE_PRIVATE)
+                    val now = System.currentTimeMillis()
+                    val lastShown = prefs.getLong("last_interstitial_ms", 0L)
+                    // Frequency cap: at most once per session and once every 4 hours.
+                    if (now - lastShown < 4L * 60L * 60L * 1000L) return
+                    interstitialShownThisSession = true
+                    interstitialAd = null
+                    prefs.edit().putLong("last_interstitial_ms", now).apply()
+                    ad.show(this)
+                }
             """.trimIndent()
+        } else ""
+
+        val interstitialCall = if (hasInterstitial) "maybeShowInterstitial()" else ""
+
+        val admobSetup = if (hasBanner || hasInterstitial) {
+            buildString {
+                appendLine("                    MobileAds.initialize(this) {}")
+                if (hasBanner) {
+                    appendLine("                    val adView = AdView(this).apply {")
+                    appendLine("                        setAdSize(AdSize.BANNER)")
+                    appendLine("                        adUnitId = \"${escapeKotlinString(config.admobBannerId.trim())}\"")
+                    appendLine("                        loadAd(AdRequest.Builder().build())")
+                    appendLine("                    }")
+                    appendLine("                    rootLayout.addView(")
+                    appendLine("                        adView,")
+                    appendLine("                        LinearLayout.LayoutParams(")
+                    appendLine("                            LinearLayout.LayoutParams.MATCH_PARENT,")
+                    appendLine("                            LinearLayout.LayoutParams.WRAP_CONTENT")
+                    appendLine("                        )")
+                    appendLine("                    )")
+                }
+                if (hasInterstitial) {
+                    appendLine("                    InterstitialAd.load(")
+                    appendLine("                        this,")
+                    appendLine("                        \"${escapeKotlinString(config.admobInterstitialId.trim())}\",")
+                    appendLine("                        AdRequest.Builder().build(),")
+                    appendLine("                        object : InterstitialAdLoadCallback() {")
+                    appendLine("                            override fun onAdLoaded(ad: InterstitialAd) {")
+                    appendLine("                                interstitialAd = ad")
+                    appendLine("                                ad.fullScreenContentCallback = object : FullScreenContentCallback() {")
+                    appendLine("                                    override fun onAdDismissedFullScreenContent() {")
+                    appendLine("                                        interstitialAd = null")
+                    appendLine("                                    }")
+                    appendLine("                                    override fun onAdFailedToShowFullScreenContent(error: AdError) {")
+                    appendLine("                                        interstitialAd = null")
+                    appendLine("                                    }")
+                    appendLine("                                }")
+                    appendLine("                                maybeShowInterstitial()")
+                    appendLine("                            }")
+                    appendLine("                            override fun onAdFailedToLoad(error: LoadAdError) {")
+                    appendLine("                                interstitialAd = null")
+                    appendLine("                            }")
+                    appendLine("                        }")
+                    appendLine("                    )")
+                }
+            }.trimEnd()
         } else ""
 
         return """
@@ -844,6 +1128,9 @@ object AndroidProjectGenerator {
                 private var progressBar: ProgressBar? = null
                 private var splashView: LinearLayout? = null
                 private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
+                private var splashFinished = ${!config.enableSplashScreen}
+                private var firstPageFinished = false
+                $interstitialFields
                 private val assetLoader by lazy {
                     WebViewAssetLoader.Builder()
                         .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
@@ -948,6 +1235,10 @@ object AndroidProjectGenerator {
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
+                                if (!firstPageFinished) {
+                                    firstPageFinished = true
+                                    $interstitialCall
+                                }
                                 swipeRefresh.isRefreshing = false
                                 progressBar?.visibility = View.GONE
                                 val customJs = "${escapeKotlinString(config.customJsInjection.trim())}"
@@ -962,7 +1253,7 @@ object AndroidProjectGenerator {
                                 error: WebResourceError?
                             ) {
                                 if (request?.isForMainFrame == true && ${config.enableOfflinePage}) {
-                                    val offlineHtml = "<html><body style='background:#0b111e;color:#f1f5f9;font-family:sans-serif;display:flex;height:100vh;align-items:center;justify-content:center;text-align:center;padding:24px;'><div><h2 style='color:${config.accentHex}'>Offline</h2><p>${escapeKotlinString(config.offlineMessage)}</p></div></body></html>"
+                                    val offlineHtml = "<html><body style='background:#0b111e;color:#f1f5f9;font-family:sans-serif;display:flex;height:100vh;align-items:center;justify-content:center;text-align:center;padding:24px;'><div><h2 style='color:$accentHex'>Offline</h2><p>${escapeKotlinString(config.offlineMessage)}</p></div></body></html>"
                                     view?.loadDataWithBaseURL(null, offlineHtml, "text/html", "UTF-8", null)
                                 }
                             }
@@ -984,7 +1275,21 @@ object AndroidProjectGenerator {
                             }
 
                             override fun onPermissionRequest(request: PermissionRequest?) {
-                                request?.grant(request.resources)
+                                if (request == null) return
+                                val granted = request.resources.filter { resource ->
+                                    when (resource) {
+                                        PermissionRequest.RESOURCE_VIDEO_CAPTURE ->
+                                            ${config.permCamera} && ContextCompat.checkSelfPermission(
+                                                this@MainActivity, Manifest.permission.CAMERA
+                                            ) == PackageManager.PERMISSION_GRANTED
+                                        PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
+                                            ${config.permMicrophone} && ContextCompat.checkSelfPermission(
+                                                this@MainActivity, Manifest.permission.RECORD_AUDIO
+                                            ) == PackageManager.PERMISSION_GRANTED
+                                        else -> false
+                                    }
+                                }.toTypedArray()
+                                if (granted.isEmpty()) request.deny() else request.grant(granted)
                             }
 
                             override fun onShowFileChooser(
@@ -1051,7 +1356,7 @@ object AndroidProjectGenerator {
                         splashView = LinearLayout(this).apply {
                             orientation = LinearLayout.VERTICAL
                             gravity = Gravity.CENTER
-                            setBackgroundColor(Color.parseColor("${config.splashBgHex}"))
+                            setBackgroundColor(Color.parseColor("$splashBgHex"))
                             addView(TextView(this@MainActivity).apply {
                                 text = "${escapeKotlinString(config.appName)}"
                                 textSize = 26f
@@ -1061,13 +1366,15 @@ object AndroidProjectGenerator {
                             addView(TextView(this@MainActivity).apply {
                                 text = "${escapeKotlinString(config.splashTagline)}"
                                 textSize = 14f
-                                setTextColor(Color.parseColor("${config.accentHex}"))
+                                setTextColor(Color.parseColor("$accentHex"))
                                 gravity = Gravity.CENTER
                                 setPadding(0, 16, 0, 0)
                             })
                         }
                         container.addView(splashView)
                         Handler(Looper.getMainLooper()).postDelayed({
+                            splashFinished = true
+                            $interstitialCall
                             splashView?.animate()?.alpha(0f)?.setDuration(250)?.withEndAction {
                                 splashView?.visibility = View.GONE
                             }?.start()
@@ -1089,6 +1396,8 @@ object AndroidProjectGenerator {
 
                     webView.loadUrl("${escapeKotlinString(entryUrl)}")
                 }
+
+                $interstitialMethods
 
                 private fun requestConfiguredPermissions() {
                     val toRequest = mutableListOf<String>()
@@ -1119,7 +1428,7 @@ object AndroidProjectGenerator {
                 android:fillColor="#0B111E"
                 android:pathData="M0,0h108v108h-108z" />
             <path
-                android:fillColor="$accentHex"
+                android:fillColor="${safeHexColor(accentHex, "#00D084")}"
                 android:pathData="M54,24L80,39V69L54,84L28,69V39L54,24Z" />
             <path
                 android:fillColor="#0B111E"
@@ -1181,8 +1490,8 @@ object AndroidProjectGenerator {
                 ZipInputStream(input).use { zis ->
                     var entry: ZipEntry? = zis.nextEntry
                     while (entry != null && rawEntries.size < 1000) {
-                        val name = entry.name.trimStart('/')
-                        if (!entry.isDirectory && !name.contains("..") &&
+                        val name = entry.name.replace('\\', '/').trimStart('/')
+                        if (!entry.isDirectory && !isSecretFileName(name) && !name.contains("..") &&
                             !name.startsWith("__MACOSX") && !name.contains("node_modules/") &&
                             !name.startsWith(".git/")
                         ) {
@@ -1257,6 +1566,8 @@ object AndroidProjectGenerator {
     private fun escapeKotlinString(input: String): String = input
         .replace("\\", "\\\\")
         .replace("\"", "\\\"")
+        .replace("\r", "\\r")
         .replace("\n", "\\n")
+        .replace("\t", "\\t")
         .replace("$", "\\$")
 }

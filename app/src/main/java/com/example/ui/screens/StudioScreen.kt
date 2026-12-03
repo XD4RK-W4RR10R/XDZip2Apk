@@ -1290,7 +1290,7 @@ fun StudioScreen(
                     ) {
                         Icon(Icons.Rounded.Dns, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Remote Cloud Compiler (apkbuilder / Linux Server)")
+                        Text("Own Linux Build Server (No GitHub)")
                     }
                 }
 
@@ -1443,9 +1443,6 @@ fun StudioScreen(
             onTestCustomServer = { url, key -> viewModel.testCustomBuildServer(url, key) },
             onCompileOnCustomServer = { url, key -> viewModel.compileOnCustomBuildServer(url, key) },
             onExportServerKit = { exportServerKitLauncher.launch("xdai-linux-build-server.zip") },
-            onCaptureCloudWebApk = { url, cookies, ua, name ->
-                viewModel.captureRemoteWebApkDownload(url, cookies, ua, name)
-            },
             onDismiss = { showRemoteCloudBuilder = false }
         )
     }
@@ -1478,10 +1475,10 @@ private fun NativeSourceInstantGuideDialog(
                 ) {
                     Icon(Icons.Rounded.Dns, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Remote Cloud Compiler (No GitHub)")
+                    Text("Own Linux Build Server (No GitHub)")
                 }
                 Text(
-                    text = "Opens apkbuilder.poodtv.com with $zipFileName auto-attached (and captures your built APK into Builds) or connects to your own Linux Docker Build Server.",
+                    text = "Connect your own Linux Docker build server to compile $zipFileName into a signed native APK, or export the ready Gradle ZIP.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

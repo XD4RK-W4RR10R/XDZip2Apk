@@ -1,20 +1,29 @@
 package com.example.ui.components
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.app.DownloadManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Environment
 import android.webkit.ConsoleMessage
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
+import android.webkit.URLUtil
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -207,6 +216,14 @@ fun WebPreviewDialog(
     var pageProgress by remember { mutableIntStateOf(0) }
     var consoleError by remember { mutableStateOf<String?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var fileUploadCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+    val fileChooserLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+        fileUploadCallback?.onReceiveValue(uris)
+        fileUploadCallback = null
+    }
 
     LaunchedEffect(config) {
         consoleError = null
@@ -347,6 +364,7 @@ fun WebPreviewDialog(
                                 settings.allowFileAccess = config.allowFileAccess
                                 settings.allowContentAccess = true
                                 settings.mediaPlaybackRequiresUserGesture = false
+                                settings.geolocationEnabled = config.permLocation
                                 settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                                 settings.setSupportZoom(config.zoomEnabled)
                                 settings.builtInZoomControls = config.zoomEnabled
@@ -368,14 +386,54 @@ fun WebPreviewDialog(
                                     }
 
                                     override fun onPermissionRequest(request: PermissionRequest?) {
-                                        request?.grant(request.resources)
+                                        if (request == null) return
+                                        val granted = request.resources.filter { resource ->
+                                            when (resource) {
+                                                PermissionRequest.RESOURCE_VIDEO_CAPTURE ->
+                                                    config.permCamera &&
+                                                        ctx.checkSelfPermission(Manifest.permission.CAMERA) ==
+                                                        PackageManager.PERMISSION_GRANTED
+                                                PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
+                                                    config.permMicrophone &&
+                                                        ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                                                        PackageManager.PERMISSION_GRANTED
+                                                else -> false
+                                            }
+                                        }.toTypedArray()
+                                        if (granted.isEmpty()) request.deny() else request.grant(granted)
                                     }
 
                                     override fun onGeolocationPermissionsShowPrompt(
                                         origin: String?,
                                         callback: GeolocationPermissions.Callback?
                                     ) {
-                                        callback?.invoke(origin, true, false)
+                                        val locationGranted =
+                                            ctx.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+                                                PackageManager.PERMISSION_GRANTED ||
+                                                ctx.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
+                                                PackageManager.PERMISSION_GRANTED
+                                        callback?.invoke(origin, config.permLocation && locationGranted, false)
+                                    }
+
+                                    override fun onShowFileChooser(
+                                        webView: WebView?,
+                                        filePathCallback: ValueCallback<Array<Uri>>?,
+                                        fileChooserParams: FileChooserParams?
+                                    ): Boolean {
+                                        fileUploadCallback?.onReceiveValue(null)
+                                        fileUploadCallback = filePathCallback
+                                        val intent = fileChooserParams?.createIntent() ?: run {
+                                            fileUploadCallback = null
+                                            return false
+                                        }
+                                        return try {
+                                            fileChooserLauncher.launch(intent)
+                                            true
+                                        } catch (e: Exception) {
+                                            fileUploadCallback?.onReceiveValue(null)
+                                            fileUploadCallback = null
+                                            false
+                                        }
                                     }
                                 }
 
@@ -428,6 +486,35 @@ fun WebPreviewDialog(
                                         super.onPageFinished(view, url)
                                         if (config.customJsInjection.isNotBlank()) {
                                             view?.evaluateJavascript(config.customJsInjection, null)
+                                        }
+                                    }
+                                }
+
+                                setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+                                    runCatching {
+                                        if (url.startsWith("blob:") || url.startsWith("data:")) {
+                                            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                        } else {
+                                            val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+                                            val request = DownloadManager.Request(Uri.parse(url)).apply {
+                                                setMimeType(mimeType)
+                                                addRequestHeader("User-Agent", userAgent)
+                                                setTitle(fileName)
+                                                setNotificationVisibility(
+                                                    DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+                                                )
+                                                setDestinationInExternalPublicDir(
+                                                    Environment.DIRECTORY_DOWNLOADS,
+                                                    fileName
+                                                )
+                                            }
+                                            val dm = ctx.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                                            dm.enqueue(request)
+                                            Toast.makeText(ctx, "Downloading $fileName", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }.onFailure {
+                                        runCatching {
+                                            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                                         }
                                     }
                                 }

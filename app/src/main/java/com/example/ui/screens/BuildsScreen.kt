@@ -50,13 +50,17 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,14 +70,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.local.BuildRecordEntity
+import com.example.data.local.GeminiKeyStore
 import com.example.data.model.WorkflowJob
 import com.example.data.model.WorkflowRun
+import com.example.data.remote.GeminiBuildDoctor
+import com.example.data.remote.GitHubClientProvider
 import com.example.ui.components.BuildStatusPill
 import com.example.ui.components.ForgeSectionCard
 import com.example.ui.components.formatFileSize
@@ -87,6 +95,9 @@ import com.example.ui.theme.ForgeIndigo
 import com.example.ui.theme.ForgeIndigoContainer
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.viewmodel.ApkForgeViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -134,6 +145,9 @@ fun BuildsScreen(
     }
     var filter by remember { mutableStateOf(BuildFilter.ALL) }
     var inspectedRun by remember { mutableStateOf<WorkflowRun?>(null) }
+    var aiFixRun by remember { mutableStateOf<WorkflowRun?>(null) }
+    var showApkTools by remember { mutableStateOf(false) }
+    val githubToken by viewModel.githubToken.collectAsState()
 
     val filteredRuns = remember(runs, filter) {
         when (filter) {
@@ -238,6 +252,20 @@ fun BuildsScreen(
                         )
                     }
                 }
+            }
+        }
+
+        // APK / AAB inspector (read-only tools)
+        item {
+            OutlinedButton(
+                onClick = { showApkTools = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("apk_tools_button")
+            ) {
+                Icon(Icons.Rounded.Android, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("APK / AAB Inspector")
             }
         }
 
@@ -369,6 +397,7 @@ fun BuildsScreen(
                             viewModel.loadJobsForRun(run.id)
                         },
                         onRerun = { viewModel.rerunWorkflow(run.id) },
+                        onAiFix = { aiFixRun = run },
                         onCancel = { viewModel.cancelWorkflow(run.id) },
                         onOpenBrowser = {
                             runCatching {
@@ -389,6 +418,20 @@ fun BuildsScreen(
             isLoading = isLoadingJobs,
             onDismiss = { inspectedRun = null }
         )
+    }
+
+    aiFixRun?.let { run ->
+        AiFixDialog(
+            run = run,
+            activeRepo = activeRepo,
+            githubToken = githubToken,
+            onRerun = { viewModel.rerunWorkflow(run.id) },
+            onDismiss = { aiFixRun = null }
+        )
+    }
+
+    if (showApkTools) {
+        ApkToolsDialog(onDismiss = { showApkTools = false })
     }
 }
 
@@ -632,6 +675,7 @@ private fun WorkflowRunCard(
     run: WorkflowRun,
     onInspect: () -> Unit,
     onRerun: () -> Unit,
+    onAiFix: () -> Unit,
     onCancel: () -> Unit,
     onOpenBrowser: () -> Unit,
     onOpenReleases: () -> Unit
@@ -714,6 +758,20 @@ private fun WorkflowRunCard(
 
                 IconButton(onClick = onOpenBrowser) {
                     Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Open run on GitHub")
+                }
+            }
+
+            if (run.conclusion == "failure" || run.conclusion == "timed_out") {
+                Spacer(modifier = Modifier.height(8.dp))
+                Button(
+                    onClick = onAiFix,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_fix_${run.id}")
+                ) {
+                    Icon(Icons.Rounded.Build, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("AI Fix — Diagnose This Failure")
                 }
             }
         }
@@ -810,6 +868,290 @@ private fun RunJobsDialog(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * AI Build Doctor dialog for a failed workflow run.
+ *
+ * Fetches the failed job logs through the GitHub API (using the token the
+ * ViewModel already holds), shows instant offline fix hints, and can ask
+ * Gemini — with the user's own free API key — for the root cause and exact
+ * fix steps.
+ */
+@Composable
+private fun AiFixDialog(
+    run: WorkflowRun,
+    activeRepo: String,
+    githubToken: String,
+    onRerun: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val keyStore = remember { GeminiKeyStore(context) }
+
+    var geminiKey by remember { mutableStateOf(keyStore.getGeminiApiKey()) }
+    var buildLog by remember { mutableStateOf("") }
+    var hints by remember { mutableStateOf<List<String>>(emptyList()) }
+    var diagnosis by remember { mutableStateOf<String?>(null) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+    var isLoadingLog by remember { mutableStateOf(true) }
+    var isAskingGemini by remember { mutableStateOf(false) }
+
+    LaunchedEffect(run.id) {
+        isLoadingLog = true
+        statusMessage = null
+        val parts = activeRepo.split("/", limit = 2)
+        if (parts.size != 2 || parts.any { it.isBlank() }) {
+            statusMessage = "No GitHub repository selected, so the build log cannot be fetched."
+            isLoadingLog = false
+            return@LaunchedEffect
+        }
+        val (owner, repo) = parts
+        val fetchedLog = withContext(Dispatchers.IO) {
+            runCatching {
+                val service = GitHubClientProvider.createService(githubToken)
+                val jobs = service.getWorkflowJobs(owner, repo, run.id).jobs
+                val failedJobs = jobs.filter {
+                    it.conclusion == "failure" || it.conclusion == "timed_out"
+                }.ifEmpty { jobs }
+                buildString {
+                    failedJobs.forEach { job ->
+                        val response = service.getWorkflowJobLogs(owner, repo, job.id)
+                        val logText = response.body()?.use { it.string() }.orEmpty()
+                        if (logText.isNotBlank()) {
+                            appendLine("===== Job: ${job.name} =====")
+                            appendLine(logText)
+                        } else if (!response.isSuccessful) {
+                            appendLine("===== Job: ${job.name} (log unavailable, HTTP ${response.code()}) =====")
+                        }
+                    }
+                }
+            }
+        }
+        fetchedLog
+            .onSuccess { log ->
+                buildLog = log
+                hints = GeminiBuildDoctor.deterministicHints(log)
+                if (log.isBlank()) {
+                    statusMessage = "GitHub returned an empty log for this run."
+                }
+            }
+            .onFailure { error ->
+                statusMessage = "Could not fetch the build log: " +
+                    (error.localizedMessage ?: error.javaClass.simpleName)
+            }
+        isLoadingLog = false
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Column(modifier = Modifier.padding(18.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "AI Build Doctor",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        Text(
+                            text = "Build #${run.runNumber} • ${run.name ?: "GitHub Actions"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close AI Fix")
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 430.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    item {
+                      Column {
+                        OutlinedTextField(
+                            value = geminiKey,
+                            onValueChange = { geminiKey = it },
+                            label = { Text("Gemini API key (free)") },
+                            placeholder = { Text("Paste key from aistudio.google.com/apikey") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("gemini_key_field")
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Saved only on this device. Instant hints below work without a key.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                      }
+                    }
+
+                    if (isLoadingLog) {
+                        item {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                                Text(
+                                    text = "Fetching failed job log…",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+                    }
+
+                    statusMessage?.let { message ->
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = ForgeAmberContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = ForgeAmber,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (hints.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "Instant fix hints",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = ForgeEmerald,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        hints.forEach { hint ->
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = ForgeEmeraldContainer,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = hint,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else if (!isLoadingLog && buildLog.isNotBlank()) {
+                        item {
+                            Text(
+                                text = "No known error pattern matched. Ask Gemini for a diagnosis.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    diagnosis?.let { text ->
+                        item {
+                          Column {
+                            Text(
+                                text = "Gemini diagnosis",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = ForgeIndigo,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = ForgeIndigoContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = text,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                          }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            keyStore.saveGeminiApiKey(geminiKey)
+                            isAskingGemini = true
+                            diagnosis = null
+                            scope.launch {
+                                GeminiBuildDoctor.diagnoseWithGemini(
+                                    apiKey = geminiKey,
+                                    buildLog = buildLog,
+                                    context = "Repository $activeRepo, workflow " +
+                                        "${run.name ?: "GitHub Actions"}, run #${run.runNumber}, " +
+                                        "branch ${run.headBranch ?: "main"}. The app converts " +
+                                        "AI Studio ZIP / HTML / URL projects into signed APK/AAB."
+                                )
+                                    .onSuccess { diagnosis = it }
+                                    .onFailure { error ->
+                                        statusMessage = error.localizedMessage
+                                            ?: "Gemini diagnosis failed."
+                                    }
+                                isAskingGemini = false
+                            }
+                        },
+                        enabled = !isLoadingLog && !isAskingGemini &&
+                            geminiKey.isNotBlank() && buildLog.isNotBlank(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("ask_gemini_button")
+                    ) {
+                        if (isAskingGemini) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Asking…")
+                        } else {
+                            Text("Ask Gemini")
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onRerun,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("ai_fix_rerun_button")
+                    ) {
+                        Icon(Icons.Rounded.Replay, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Re-run")
                     }
                 }
             }

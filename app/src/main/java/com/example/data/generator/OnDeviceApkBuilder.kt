@@ -55,7 +55,7 @@ object OnDeviceApkBuilder {
         if (config.sourceType == SourceType.PROJECT_ZIP && config.zipFileUriString.isNotBlank()) {
             val prebuiltApkBytes = extractPrebuiltApkFromZip(context, config.zipFileUriString)
             if (prebuiltApkBytes != null) {
-                val resignedBytes = stripSignaturesAndResignApk(prebuiltApkBytes, appLabel)
+                val resignedBytes = stripSignaturesAndResignApk(context, prebuiltApkBytes, appLabel)
                 val fileName = "${config.safeSlug}-v${versionName.replace(Regex("[^a-zA-Z0-9._-]"), "_")}-signed.apk"
                 val internalPath = saveInternalBuildCopy(context, fileName, resignedBytes)
                 val savedLabel = saveApkToDownloads(context, fileName, resignedBytes)
@@ -128,7 +128,7 @@ object OnDeviceApkBuilder {
             baos.toByteArray()
         }
 
-        val (privateKey, cert) = ApkSigner.generateSelfSignedKeyAndCert(appLabel)
+        val (privateKey, cert) = ApkSigner.loadOrCreatePersistentKeyAndCert(context, appLabel)
         val signedBytes = ApkSigner.signApkV2(unsignedBytes, privateKey, cert)
 
         val fileName = "${config.safeSlug}-v${versionName.replace(Regex("[^a-zA-Z0-9._-]"), "_")}.apk"
@@ -175,7 +175,7 @@ object OnDeviceApkBuilder {
         }.getOrNull()
     }
 
-    private fun stripSignaturesAndResignApk(rawApkBytes: ByteArray, signerLabel: String): ByteArray {
+    private fun stripSignaturesAndResignApk(context: Context, rawApkBytes: ByteArray, signerLabel: String): ByteArray {
         val cleanedUnsigned = ByteArrayOutputStream().use { baos ->
             ZipOutputStream(baos).use { zos ->
                 ZipInputStream(rawApkBytes.inputStream()).use { zis ->
@@ -203,7 +203,7 @@ object OnDeviceApkBuilder {
             }
             baos.toByteArray()
         }
-        val (privateKey, cert) = ApkSigner.generateSelfSignedKeyAndCert(signerLabel)
+        val (privateKey, cert) = ApkSigner.loadOrCreatePersistentKeyAndCert(context, signerLabel)
         return ApkSigner.signApkV2(cleanedUnsigned, privateKey, cert)
     }
 
