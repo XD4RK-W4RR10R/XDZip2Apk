@@ -2,7 +2,7 @@
 
 <img src="docs/logo.png" alt="XD AI Studio logo" width="120">
 
-# XD AI Studio
+# ⚡XD AI Studio⚡
 
 ### Zip2Apk — Google AI Studio ZIP, HTML, website URL, or a native Android project → signed native APK & AAB, straight from your phone.
 
