@@ -75,7 +75,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.example.data.local.AiProvider
 import com.example.data.local.GeminiKeyStore
+import com.example.data.remote.GeminiBuildDoctor
 import com.example.data.local.LocalAccountProfile
 import com.example.data.remote.AppetizeTokenStore
 import com.example.data.model.GitHubRepo
@@ -85,16 +87,8 @@ import com.example.ui.theme.ForgeEmerald
 import com.example.ui.theme.ForgeEmeraldContainer
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.viewmodel.ApkForgeViewModel
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
-import org.json.JSONObject
-import java.util.concurrent.TimeUnit
 
 @Composable
 fun GitHubScreen(
@@ -127,11 +121,14 @@ fun GitHubScreen(
     var showCreateRepoDialog by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val geminiKeyStore = remember { GeminiKeyStore(context) }
-    var savedGeminiKey by remember { mutableStateOf(geminiKeyStore.getGeminiApiKey()) }
-    var geminiKeyInput by remember { mutableStateOf("") }
-    var showGeminiKey by remember { mutableStateOf(false) }
-    var geminiTestState by remember { mutableStateOf("") }
-    var isTestingGeminiKey by remember { mutableStateOf(false) }
+    var aiProvider by remember { mutableStateOf(geminiKeyStore.getProvider()) }
+    var savedAiKey by remember {
+        mutableStateOf(geminiKeyStore.getApiKey(geminiKeyStore.getProvider()))
+    }
+    var aiKeyInput by remember { mutableStateOf("") }
+    var showAiKey by remember { mutableStateOf(false) }
+    var aiTestState by remember { mutableStateOf("") }
+    var isTestingAiKey by remember { mutableStateOf(false) }
     val appetizeTokenSaved = remember { AppetizeTokenStore(context).getToken().isNotBlank() }
 
     val exportServerKitLauncher = rememberLauncherForActivityResult(
@@ -197,7 +194,7 @@ fun GitHubScreen(
                 Spacer(modifier = Modifier.height(6.dp))
                 listOf(
                     "GitHub token" to "https://github.com/settings/tokens/new?scopes=repo,workflow&description=XDAIStudio",
-                    "Gemini API key" to "https://aistudio.google.com/apikey",
+                    "AI API key (Gemini/Groq/OpenRouter)" to "https://aistudio.google.com/apikey",
                     "Appetize token" to "https://appetize.io"
                 ).forEach { (label, url) ->
                     OutlinedButton(
@@ -525,8 +522,8 @@ fun GitHubScreen(
                 )
                 SetupChecklistRow(
                     step = 2,
-                    label = "Gemini API key (AI error fix)",
-                    done = savedGeminiKey.isNotBlank()
+                    label = "${aiProvider.displayName} API key (AI error fix)",
+                    done = savedAiKey.isNotBlank()
                 )
                 SetupChecklistRow(
                     step = 3,
@@ -536,34 +533,65 @@ fun GitHubScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Provider choice — Gemini is the active engine
+                // Provider choice — Gemini, Groq or OpenRouter (all free)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = ForgeEmeraldContainer,
-                        border = BorderStroke(1.5.dp, ForgeEmerald),
-                        modifier = Modifier.testTag("ai_engine_gemini_chip")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    AiProvider.entries.forEach { provider ->
+                        val selected = provider == aiProvider
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (selected) {
+                                ForgeEmeraldContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            border = BorderStroke(
+                                if (selected) 1.5.dp else 1.dp,
+                                if (selected) {
+                                    ForgeEmerald
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                }
+                            ),
+                            modifier = Modifier
+                                .clickable {
+                                    aiProvider = provider
+                                    geminiKeyStore.saveProvider(provider)
+                                    savedAiKey = geminiKeyStore.getApiKey(provider)
+                                    aiKeyInput = ""
+                                    aiTestState = ""
+                                }
+                                .testTag("ai_engine_${provider.name.lowercase()}_chip")
                         ) {
-                            Icon(
-                                Icons.Rounded.CheckCircle,
-                                contentDescription = null,
-                                tint = ForgeEmerald,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "Gemini — Active",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = ForgeEmerald
-                            )
+                            Row(
+                                modifier = Modifier.padding(
+                                    horizontal = 12.dp,
+                                    vertical = 8.dp
+                                ),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = ForgeEmerald,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Text(
+                                    text = provider.displayName,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (selected) {
+                                        ForgeEmerald
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -572,7 +600,7 @@ fun GitHubScreen(
                 Text(
                     text = "The AI Engine reads failed build logs, explains the error, " +
                         "and can apply a fix and rebuild. It uses your own free " +
-                        "Gemini API key — the key stays on this device.",
+                        "${aiProvider.displayName} API key — the key stays on this device.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -584,14 +612,14 @@ fun GitHubScreen(
                             context.startActivity(
                                 Intent(
                                     Intent.ACTION_VIEW,
-                                    Uri.parse("https://aistudio.google.com/apikey")
+                                    Uri.parse(aiProvider.keyUrl)
                                 )
                             )
                         }
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("get_gemini_key_link")
+                        .testTag("get_ai_key_link")
                 ) {
                     Icon(
                         Icons.AutoMirrored.Rounded.OpenInNew,
@@ -599,12 +627,12 @@ fun GitHubScreen(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Get free API key")
+                    Text("Get free ${aiProvider.displayName} API key")
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                if (savedGeminiKey.isNotBlank() && geminiKeyInput.isEmpty()) {
+                if (savedAiKey.isNotBlank() && aiKeyInput.isEmpty()) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -616,18 +644,18 @@ fun GitHubScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "Gemini key saved on this device.",
+                            text = "${aiProvider.displayName} key saved on this device.",
                             style = MaterialTheme.typography.bodySmall,
                             color = ForgeEmerald,
                             modifier = Modifier.weight(1f)
                         )
                         TextButton(
                             onClick = {
-                                geminiKeyStore.clearGeminiApiKey()
-                                savedGeminiKey = ""
-                                geminiTestState = ""
+                                geminiKeyStore.clearApiKey(aiProvider)
+                                savedAiKey = ""
+                                aiTestState = ""
                             },
-                            modifier = Modifier.testTag("clear_gemini_key_button")
+                            modifier = Modifier.testTag("clear_ai_key_button")
                         ) {
                             Text("Remove")
                         }
@@ -635,39 +663,39 @@ fun GitHubScreen(
                 }
 
                 OutlinedTextField(
-                    value = geminiKeyInput,
-                    onValueChange = { geminiKeyInput = it },
+                    value = aiKeyInput,
+                    onValueChange = { aiKeyInput = it },
                     label = {
                         Text(
-                            if (savedGeminiKey.isNotBlank()) {
-                                "Replace Gemini API key"
+                            if (savedAiKey.isNotBlank()) {
+                                "Replace ${aiProvider.displayName} API key"
                             } else {
-                                "Paste Gemini API key"
+                                "Paste ${aiProvider.displayName} API key"
                             }
                         )
                     },
-                    placeholder = { Text("AIza...") },
+                    placeholder = { Text(aiProvider.keyHint) },
                     singleLine = true,
-                    visualTransformation = if (showGeminiKey) {
+                    visualTransformation = if (showAiKey) {
                         VisualTransformation.None
                     } else {
                         PasswordVisualTransformation()
                     },
                     trailingIcon = {
-                        IconButton(onClick = { showGeminiKey = !showGeminiKey }) {
+                        IconButton(onClick = { showAiKey = !showAiKey }) {
                             Icon(
-                                if (showGeminiKey) {
+                                if (showAiKey) {
                                     Icons.Rounded.VisibilityOff
                                 } else {
                                     Icons.Rounded.Visibility
                                 },
-                                contentDescription = "Toggle Gemini key visibility"
+                                contentDescription = "Toggle API key visibility"
                             )
                         }
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("gemini_key_input")
+                        .testTag("ai_key_input")
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -678,15 +706,15 @@ fun GitHubScreen(
                 ) {
                     Button(
                         onClick = {
-                            geminiKeyStore.saveGeminiApiKey(geminiKeyInput)
-                            savedGeminiKey = geminiKeyStore.getGeminiApiKey()
-                            geminiKeyInput = ""
-                            geminiTestState = "Key saved. Tap Test key to verify it."
+                            geminiKeyStore.saveApiKey(aiProvider, aiKeyInput)
+                            savedAiKey = geminiKeyStore.getApiKey(aiProvider)
+                            aiKeyInput = ""
+                            aiTestState = "Key saved. Tap Test key to verify it."
                         },
-                        enabled = geminiKeyInput.isNotBlank(),
+                        enabled = aiKeyInput.isNotBlank(),
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("save_gemini_key_button")
+                            .testTag("save_ai_key_button")
                     ) {
                         Icon(
                             Icons.Rounded.Save,
@@ -698,22 +726,22 @@ fun GitHubScreen(
                     }
                     OutlinedButton(
                         onClick = {
-                            val keyToTest = geminiKeyInput.trim()
-                                .ifBlank { savedGeminiKey }
-                            isTestingGeminiKey = true
-                            geminiTestState = "Testing key..."
+                            val keyToTest = aiKeyInput.trim()
+                                .ifBlank { savedAiKey }
+                            isTestingAiKey = true
+                            aiTestState = "Testing key..."
                             scope.launch {
-                                geminiTestState = testGeminiApiKey(keyToTest)
-                                isTestingGeminiKey = false
+                                aiTestState = GeminiBuildDoctor.testProviderKey(aiProvider, keyToTest)
+                                isTestingAiKey = false
                             }
                         },
-                        enabled = !isTestingGeminiKey &&
-                            (geminiKeyInput.isNotBlank() || savedGeminiKey.isNotBlank()),
+                        enabled = !isTestingAiKey &&
+                            (aiKeyInput.isNotBlank() || savedAiKey.isNotBlank()),
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("test_gemini_key_button")
+                            .testTag("test_ai_key_button")
                     ) {
-                        if (isTestingGeminiKey) {
+                        if (isTestingAiKey) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp
@@ -730,17 +758,17 @@ fun GitHubScreen(
                     }
                 }
 
-                if (geminiTestState.isNotBlank()) {
+                if (aiTestState.isNotBlank()) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = geminiTestState,
+                        text = aiTestState,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (geminiTestState.startsWith("Success")) {
+                        color = if (aiTestState.startsWith("Success")) {
                             ForgeEmerald
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                        modifier = Modifier.testTag("gemini_test_result")
+                        modifier = Modifier.testTag("ai_test_result")
                     )
                 }
             }
@@ -978,62 +1006,5 @@ private fun SetupChecklistRow(step: Int, label: String, done: Boolean) {
             fontWeight = FontWeight.SemiBold,
             color = if (done) ForgeEmerald else MaterialTheme.colorScheme.onSurfaceVariant
         )
-    }
-}
-
-/** Tiny generateContent call to verify a Gemini key. Never echoes the key. */
-private suspend fun testGeminiApiKey(apiKey: String): String = withContext(Dispatchers.IO) {
-    val key = apiKey.trim()
-    if (key.isBlank()) return@withContext "Paste or save a Gemini API key first."
-    runCatching {
-        val payload = JSONObject().apply {
-            put(
-                "contents",
-                JSONArray().put(
-                    JSONObject().put(
-                        "parts",
-                        JSONArray().put(JSONObject().put("text", "Reply with OK"))
-                    )
-                )
-            )
-            put(
-                "generationConfig",
-                JSONObject().put("maxOutputTokens", 8).put("temperature", 0)
-            )
-        }
-        val client = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .build()
-        val request = Request.Builder()
-            .url(
-                "https://generativelanguage.googleapis.com/v1beta/" +
-                    "models/gemini-2.5-flash:generateContent"
-            )
-            .header("x-goog-api-key", key)
-            .post(payload.toString().toRequestBody("application/json".toMediaType()))
-            .build()
-        client.newCall(request).execute().use { response ->
-            val body = response.body?.string().orEmpty()
-            if (response.isSuccessful) {
-                "Success — Gemini key works. AI error fix is ready."
-            } else {
-                val serverMessage = runCatching {
-                    JSONObject(body).optJSONObject("error")
-                        ?.optString("message").orEmpty()
-                }.getOrDefault("").replace(key, "***").take(180)
-                when (response.code) {
-                    400, 401, 403 ->
-                        "Failed — key rejected (HTTP ${response.code}). " +
-                            serverMessage.ifBlank { "Check the key and try again." }
-                    429 -> "Failed — Gemini free quota/rate limit reached. Try again later."
-                    else -> "Failed — Gemini returned HTTP ${response.code}. " +
-                        serverMessage
-                }
-            }
-        }
-    }.getOrElse { err ->
-        "Failed — could not reach Gemini (${err.localizedMessage ?: "network error"}). " +
-            "Check your internet connection."
     }
 }

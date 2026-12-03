@@ -88,6 +88,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.local.AppDatabase
 import com.example.data.local.BuildRecordEntity
+import com.example.data.local.AiProvider
 import com.example.data.local.GeminiKeyStore
 import com.example.data.local.SettingsDataStore
 import com.example.data.model.AppBuildConfig
@@ -1291,7 +1292,8 @@ private fun AiFixDialog(
         )
     }
 
-    var geminiKey by remember { mutableStateOf(keyStore.getGeminiApiKey()) }
+    val aiProvider = remember { keyStore.getProvider() }
+    var geminiKey by remember { mutableStateOf(keyStore.getApiKey(aiProvider)) }
     var buildLog by remember { mutableStateOf("") }
     var hints by remember { mutableStateOf<List<String>>(emptyList()) }
     var autoFixes by remember { mutableStateOf<List<GeminiBuildDoctor.AutoFixAction>>(emptyList()) }
@@ -1432,8 +1434,8 @@ private fun AiFixDialog(
                         OutlinedTextField(
                             value = geminiKey,
                             onValueChange = { geminiKey = it },
-                            label = { Text("Gemini API key (free)") },
-                            placeholder = { Text("Paste key from aistudio.google.com/apikey") },
+                            label = { Text("${aiProvider.displayName} API key (free)") },
+                            placeholder = { Text("Paste key from ${aiProvider.keyUrl}") },
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
                             modifier = Modifier
@@ -1563,7 +1565,7 @@ private fun AiFixDialog(
                     } else if (!isLoadingLog && buildLog.isNotBlank()) {
                         item {
                             Text(
-                                text = "No known error pattern matched. Ask Gemini for a diagnosis.",
+                                text = "No known error pattern matched. Ask ${aiProvider.displayName} for a diagnosis.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1622,7 +1624,7 @@ private fun AiFixDialog(
                         item {
                           Column {
                             Text(
-                                text = "Gemini diagnosis",
+                                text = "${aiProvider.displayName} diagnosis",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = ForgeIndigo,
                                 fontWeight = FontWeight.SemiBold
@@ -1653,7 +1655,7 @@ private fun AiFixDialog(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Gemini reads the error and the implicated files, " +
+                            text = "${aiProvider.displayName} reads the error and the implicated files, " +
                                 "proposes corrected files, and " +
                                 (if (autoFixEnabled) {
                                     "pushes them automatically (auto fix is on) "
@@ -1701,7 +1703,7 @@ private fun AiFixDialog(
                         Spacer(modifier = Modifier.height(8.dp))
                         Button(
                             onClick = {
-                                keyStore.saveGeminiApiKey(geminiKey)
+                                keyStore.saveApiKey(aiProvider, geminiKey)
                                 isPatching = true
                                 patchStatus = null
                                 pendingPatches = emptyList()
@@ -1711,7 +1713,7 @@ private fun AiFixDialog(
                                     if (paths.isEmpty()) {
                                         patchStatus = "No source file could be identified " +
                                             "from this log, so there is nothing safe to patch. " +
-                                            "Use Ask Gemini for a diagnosis instead."
+                                            "Use Ask ${aiProvider.displayName} for a diagnosis instead."
                                         isPatching = false
                                         return@launch
                                     }
@@ -1731,7 +1733,7 @@ private fun AiFixDialog(
                                     }
                                     onPatchAttempt()
                                     onAttemptEvent(
-                                        "Attempt ${patchAttempts + 1}: asked Gemini to patch " +
+                                        "Attempt ${patchAttempts + 1}: asked ${aiProvider.displayName} to patch " +
                                             files.keys.joinToString(", ")
                                     )
                                     val patchResult = GeminiBuildDoctor.requestSourcePatches(
@@ -1741,7 +1743,8 @@ private fun AiFixDialog(
                                         context = "Repository $activeRepo, workflow " +
                                             "${run.name ?: "GitHub Actions"}, run " +
                                             "#${run.runNumber}, branch " +
-                                            "${run.headBranch ?: "main"}."
+                                            "${run.headBranch ?: "main"}.",
+                                        provider = aiProvider
                                     )
                                     val patches = patchResult.getOrNull()
                                     if (patches == null) {
@@ -1754,9 +1757,9 @@ private fun AiFixDialog(
                                             ?: "AI auto-fix failed."
                                     } else if (patches.isEmpty()) {
                                         onAttemptEvent("Attempt ${patchAttempts + 1}: no valid patch returned")
-                                        patchStatus = "Gemini returned no valid patch " +
+                                        patchStatus = "${aiProvider.displayName} returned no valid patch " +
                                             "for this failure. Nothing was changed. " +
-                                            "Try Ask Gemini, or fix the files manually."
+                                            "Try Ask ${aiProvider.displayName}, or fix the files manually."
                                     } else {
                                         pendingPatches = patches
                                         pendingPatchOriginals = files
@@ -1769,11 +1772,11 @@ private fun AiFixDialog(
                                                 "Auto fix on: pushing fix without confirmation"
                                             )
                                             patchStatus = "Auto fix is on — pushing " +
-                                                "Gemini's fix for ${patches.size} file(s) " +
+                                                "${aiProvider.displayName}'s fix for ${patches.size} file(s) " +
                                                 "and rebuilding…"
                                             pushPatches(patches)
                                         } else {
-                                            patchStatus = "Gemini proposes changing " +
+                                            patchStatus = "${aiProvider.displayName} proposes changing " +
                                                 "${patches.size} file(s). Review below, " +
                                                 "then confirm to push and rebuild."
                                         }
@@ -1909,7 +1912,7 @@ private fun AiFixDialog(
                 ) {
                     Button(
                         onClick = {
-                            keyStore.saveGeminiApiKey(geminiKey)
+                            keyStore.saveApiKey(aiProvider, geminiKey)
                             isAskingGemini = true
                             diagnosis = null
                             scope.launch {
@@ -1919,16 +1922,17 @@ private fun AiFixDialog(
                                     context = "Repository $activeRepo, workflow " +
                                         "${run.name ?: "GitHub Actions"}, run #${run.runNumber}, " +
                                         "branch ${run.headBranch ?: "main"}. The app converts " +
-                                        "AI Studio ZIP / HTML / URL projects into signed APK/AAB."
+                                        "AI Studio ZIP / HTML / URL projects into signed APK/AAB.",
+                                    provider = aiProvider
                                 )
                                     .onSuccess {
                                         diagnosis = it
                                         onDiagnosis(it)
-                                        onAttemptEvent("Gemini diagnosis received")
+                                        onAttemptEvent("${aiProvider.displayName} diagnosis received")
                                     }
                                     .onFailure { error ->
                                         statusMessage = error.localizedMessage
-                                            ?: "Gemini diagnosis failed."
+                                            ?: "${aiProvider.displayName} diagnosis failed."
                                     }
                                 isAskingGemini = false
                             }
@@ -1947,7 +1951,7 @@ private fun AiFixDialog(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Asking…")
                         } else {
-                            Text("Ask Gemini")
+                            Text("Ask ${aiProvider.displayName}")
                         }
                     }
 

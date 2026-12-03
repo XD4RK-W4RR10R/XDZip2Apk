@@ -1,5 +1,6 @@
 package com.example.data.remote
 
+import com.example.data.local.AiProvider
 import com.example.data.model.AppBuildConfig
 import com.example.data.model.BuildTarget
 import com.example.data.model.ScreenOrientationMode
@@ -30,6 +31,12 @@ object GeminiBuildDoctor {
     private const val MODEL = "gemini-2.5-flash"
     private const val ENDPOINT =
         "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent"
+
+    // Free OpenAI-compatible alternatives (no card required for a key).
+    private const val GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
+    private const val GROQ_MODEL = "openai/gpt-oss-120b"
+    private const val OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
+    private const val OPENROUTER_MODEL = "qwen/qwen3-coder:free"
 
     /** Keep the request small: build errors almost always sit at the end of the log. */
     private const val MAX_LOG_CHARS = 12_000
@@ -569,12 +576,15 @@ object GeminiBuildDoctor {
     suspend fun diagnoseWithGemini(
         apiKey: String,
         buildLog: String,
-        context: String
+        context: String,
+        provider: AiProvider = AiProvider.GEMINI
     ): Result<String> = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
         if (key.isEmpty()) {
             return@withContext Result.failure(
-                IllegalArgumentException("Add your free Gemini API key first (aistudio.google.com/apikey).")
+                IllegalArgumentException(
+                    "Add your free ${provider.displayName} API key first (${provider.keyUrl})."
+                )
             )
         }
         if (buildLog.isBlank()) {
@@ -604,28 +614,12 @@ object GeminiBuildDoctor {
             $logTail
         """.trimIndent()
 
-        val payload = JSONObject().apply {
-            put(
-                "contents",
-                JSONArray().put(
-                    JSONObject().put(
-                        "parts",
-                        JSONArray().put(JSONObject().put("text", prompt))
-                    )
+        callAi(provider, key, prompt, maxOutputTokens = 1024).mapCatching { reply ->
+            reply.ifBlank {
+                throw IllegalStateException(
+                    "${provider.displayName} returned an empty diagnosis. Try again."
                 )
-            )
-            put(
-                "generationConfig",
-                JSONObject().apply {
-                    put("temperature", 0.2)
-                    put("maxOutputTokens", 1024)
-                }
-            )
-        }
-
-        callGemini(key, payload).mapCatching { bodyText ->
-            parseDiagnosis(bodyText)
-                ?: throw IllegalStateException("Gemini returned an empty diagnosis. Try again.")
+            }
         }
     }
 
@@ -655,6 +649,111 @@ object GeminiBuildDoctor {
             }
         }
     }
+
+    /**
+     * One AI round-trip on the selected [provider]; returns the reply text.
+     * Gemini uses generateContent; Groq/OpenRouter use the OpenAI-compatible
+     * chat-completions shape. Never echoes [key] in errors.
+     */
+    private fun callAi(
+        provider: AiProvider,
+        key: String,
+        prompt: String,
+        maxOutputTokens: Int
+    ): Result<String> = when (provider) {
+        AiProvider.GEMINI -> callGemini(key, geminiPayload(prompt, maxOutputTokens))
+            .mapCatching { bodyText -> parseDiagnosis(bodyText).orEmpty() }
+        AiProvider.GROQ -> callChatCompletions(
+            provider, GROQ_ENDPOINT, GROQ_MODEL, key, prompt, maxOutputTokens
+        )
+        AiProvider.OPENROUTER -> callChatCompletions(
+            provider, OPENROUTER_ENDPOINT, OPENROUTER_MODEL, key, prompt, maxOutputTokens
+        )
+    }
+
+    /** OpenAI-compatible chat-completions round-trip (Groq / OpenRouter). */
+    private fun callChatCompletions(
+        provider: AiProvider,
+        endpoint: String,
+        model: String,
+        key: String,
+        prompt: String,
+        maxOutputTokens: Int
+    ): Result<String> {
+        val payload = JSONObject().apply {
+            put("model", model)
+            put(
+                "messages",
+                JSONArray().put(
+                    JSONObject().put("role", "user").put("content", prompt)
+                )
+            )
+            put("temperature", 0.2)
+            put("max_tokens", maxOutputTokens)
+        }
+        val request = Request.Builder()
+            .url(endpoint)
+            .header("Authorization", "Bearer $key")
+            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        return runCatching {
+            client.newCall(request).execute().use { response ->
+                val bodyText = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val detail = runCatching {
+                        JSONObject(bodyText)
+                            .optJSONObject("error")
+                            ?.optString("message")
+                            .orEmpty()
+                    }.getOrDefault("").replace(key, "***")
+                    throw IllegalStateException(
+                        "${provider.displayName} request failed (HTTP ${response.code})" +
+                            if (detail.isNotBlank()) ": $detail" else ""
+                    )
+                }
+                parseChatCompletion(bodyText)
+            }
+        }
+    }
+
+    /** Extract choices[0].message.content from a chat-completions response. */
+    internal fun parseChatCompletion(responseJson: String): String {
+        val root = JSONObject(responseJson)
+        val choices = root.optJSONArray("choices") ?: return ""
+        if (choices.length() == 0) return ""
+        return choices.optJSONObject(0)
+            ?.optJSONObject("message")
+            ?.optString("content")
+            .orEmpty()
+            .trim()
+    }
+
+    /** Tiny call to verify a provider key. Returns a user-readable message. */
+    suspend fun testProviderKey(provider: AiProvider, apiKey: String): String =
+        withContext(Dispatchers.IO) {
+            val key = apiKey.trim()
+            if (key.isBlank()) {
+                return@withContext "Paste or save a ${provider.displayName} API key first."
+            }
+            callAi(provider, key, "Reply with OK", maxOutputTokens = 8).fold(
+                onSuccess = {
+                    "Success — ${provider.displayName} key works. AI error fix is ready."
+                },
+                onFailure = { err ->
+                    val message = (err.localizedMessage ?: "network error")
+                        .replace(key, "***")
+                    when {
+                        message.contains("HTTP 429") ->
+                            "Failed — ${provider.displayName} free quota/rate limit " +
+                                "reached. Try again later."
+                        message.contains("HTTP 400") || message.contains("HTTP 401") ||
+                            message.contains("HTTP 403") ->
+                            "Failed — key rejected. Check the key and try again. ($message)"
+                        else -> "Failed — $message Check your internet connection."
+                    }
+                }
+            )
+        }
 
     private fun geminiPayload(prompt: String, maxOutputTokens: Int): JSONObject =
         JSONObject().apply {
@@ -860,12 +959,15 @@ object GeminiBuildDoctor {
         apiKey: String,
         log: String,
         files: Map<String, String>,
-        context: String
+        context: String,
+        provider: AiProvider = AiProvider.GEMINI
     ): Result<List<SourcePatch>> = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
         if (key.isEmpty()) {
             return@withContext Result.failure(
-                IllegalArgumentException("Add your free Gemini API key first (aistudio.google.com/apikey).")
+                IllegalArgumentException(
+                    "Add your free ${provider.displayName} API key first (${provider.keyUrl})."
+                )
             )
         }
         val usable = files.filterKeys { isSafePatchPath(it) }
@@ -904,10 +1006,13 @@ object GeminiBuildDoctor {
             - If you cannot fix it by editing these files, reply with [].
         """.trimIndent()
 
-        callGemini(key, geminiPayload(prompt, maxOutputTokens = 8192))
-            .mapCatching { bodyText ->
-                val reply = parseDiagnosis(bodyText)
-                    ?: throw IllegalStateException("Gemini returned an empty reply. Try again.")
+        callAi(provider, key, prompt, maxOutputTokens = 8192)
+            .mapCatching { reply ->
+                if (reply.isBlank()) {
+                    throw IllegalStateException(
+                        "${provider.displayName} returned an empty reply. Try again."
+                    )
+                }
                 parsePatchList(reply, allowedPaths)
                     .filter { patch ->
                         // Drop no-op patches identical to the current file.
