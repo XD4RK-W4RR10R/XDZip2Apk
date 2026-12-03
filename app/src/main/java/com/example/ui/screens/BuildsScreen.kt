@@ -1307,6 +1307,44 @@ private fun AiFixDialog(
         mutableStateOf<Map<String, String>>(emptyMap())
     }
     var patchStatus by remember { mutableStateOf<String?>(null) }
+    // Full-auto AI fix: when ON (default), Gemini's proposed patches are
+    // pushed and the rebuild triggered immediately, no confirm tap needed.
+    val autoFixPrefs = remember {
+        context.getSharedPreferences("gemini_build_doctor", Context.MODE_PRIVATE)
+    }
+    var autoFixEnabled by remember {
+        mutableStateOf(autoFixPrefs.getBoolean("ai_auto_fix_enabled", true))
+    }
+    var isPushingFix by remember { mutableStateOf(false) }
+
+    suspend fun pushPatches(patches: List<GeminiBuildDoctor.SourcePatch>) {
+        if (patches.isEmpty() || isPushingFix) return
+        isPushingFix = true
+        isPatching = true
+        repository.applySourcePatchesAndRetrigger(
+            token = githubToken,
+            repoFullName = activeRepo,
+            patches = patches
+        ).onSuccess { sha ->
+            onAttemptEvent("Fix pushed (${sha.take(7)}), rebuild triggered")
+            pendingPatches = emptyList()
+            pendingPatchOriginals = emptyMap()
+            patchStatus = "Fix pushed " +
+                "(${sha.take(7)}). A new build was " +
+                "triggered on GitHub Actions."
+            Toast.makeText(
+                context,
+                "AI fix pushed — rebuilding on GitHub…",
+                Toast.LENGTH_LONG
+            ).show()
+        }.onFailure { error ->
+            patchStatus = "Push failed: " +
+                (error.localizedMessage
+                    ?: "unknown error")
+        }
+        isPushingFix = false
+        isPatching = false
+    }
 
     LaunchedEffect(run.id) {
         isLoadingLog = true
@@ -1616,13 +1654,50 @@ private fun AiFixDialog(
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = "Gemini reads the error and the implicated files, " +
-                                "proposes corrected files, and — only after you confirm — " +
-                                "pushes them to $activeRepo, which triggers a new build. " +
+                                "proposes corrected files, and " +
+                                (if (autoFixEnabled) {
+                                    "pushes them automatically (auto fix is on) "
+                                } else {
+                                    "— only after you confirm — pushes them "
+                                }) +
+                                "to $activeRepo, which triggers a new build. " +
                                 "Attempt ${patchAttempts.coerceAtMost(GeminiBuildDoctor.MAX_PATCH_ATTEMPTS)}" +
                                 "/${GeminiBuildDoctor.MAX_PATCH_ATTEMPTS} for this run.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Auto fix",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (autoFixEnabled) {
+                                        "Fix is pushed and rebuilt automatically — no confirmation needed."
+                                    } else {
+                                        "You review and confirm each fix before it is pushed."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = autoFixEnabled,
+                                onCheckedChange = { enabled ->
+                                    autoFixEnabled = enabled
+                                    autoFixPrefs.edit()
+                                        .putBoolean("ai_auto_fix_enabled", enabled)
+                                        .apply()
+                                },
+                                modifier = Modifier.testTag("ai_auto_fix_toggle")
+                            )
+                        }
                         Spacer(modifier = Modifier.height(8.dp))
                         Button(
                             onClick = {
@@ -1659,7 +1734,7 @@ private fun AiFixDialog(
                                         "Attempt ${patchAttempts + 1}: asked Gemini to patch " +
                                             files.keys.joinToString(", ")
                                     )
-                                    GeminiBuildDoctor.requestSourcePatches(
+                                    val patchResult = GeminiBuildDoctor.requestSourcePatches(
                                         apiKey = geminiKey,
                                         log = buildLog,
                                         files = files,
@@ -1667,30 +1742,41 @@ private fun AiFixDialog(
                                             "${run.name ?: "GitHub Actions"}, run " +
                                             "#${run.runNumber}, branch " +
                                             "${run.headBranch ?: "main"}."
-                                    ).onSuccess { patches ->
-                                        if (patches.isEmpty()) {
-                                            onAttemptEvent("Attempt ${patchAttempts + 1}: no valid patch returned")
-                                            patchStatus = "Gemini returned no valid patch " +
-                                                "for this failure. Nothing was changed. " +
-                                                "Try Ask Gemini, or fix the files manually."
-                                        } else {
-                                            pendingPatches = patches
-                                            pendingPatchOriginals = files
+                                    )
+                                    val patches = patchResult.getOrNull()
+                                    if (patches == null) {
+                                        val error = patchResult.exceptionOrNull()
+                                        onAttemptEvent(
+                                            "Attempt ${patchAttempts + 1} failed: " +
+                                                (error?.localizedMessage ?: "unknown error")
+                                        )
+                                        patchStatus = error?.localizedMessage
+                                            ?: "AI auto-fix failed."
+                                    } else if (patches.isEmpty()) {
+                                        onAttemptEvent("Attempt ${patchAttempts + 1}: no valid patch returned")
+                                        patchStatus = "Gemini returned no valid patch " +
+                                            "for this failure. Nothing was changed. " +
+                                            "Try Ask Gemini, or fix the files manually."
+                                    } else {
+                                        pendingPatches = patches
+                                        pendingPatchOriginals = files
+                                        onAttemptEvent(
+                                            "Attempt ${patchAttempts + 1}: patch proposed for " +
+                                                patches.joinToString(", ") { it.path }
+                                        )
+                                        if (autoFixEnabled) {
                                             onAttemptEvent(
-                                                "Attempt ${patchAttempts + 1}: patch proposed for " +
-                                                    patches.joinToString(", ") { it.path }
+                                                "Auto fix on: pushing fix without confirmation"
                                             )
+                                            patchStatus = "Auto fix is on — pushing " +
+                                                "Gemini's fix for ${patches.size} file(s) " +
+                                                "and rebuilding…"
+                                            pushPatches(patches)
+                                        } else {
                                             patchStatus = "Gemini proposes changing " +
                                                 "${patches.size} file(s). Review below, " +
                                                 "then confirm to push and rebuild."
                                         }
-                                    }.onFailure { error ->
-                                        onAttemptEvent(
-                                            "Attempt ${patchAttempts + 1} failed: " +
-                                                (error.localizedMessage ?: "unknown error")
-                                        )
-                                        patchStatus = error.localizedMessage
-                                            ?: "AI auto-fix failed."
                                     }
                                     isPatching = false
                                 }
@@ -1785,30 +1871,9 @@ private fun AiFixDialog(
                             ) {
                                 Button(
                                     onClick = {
-                                        isPatching = true
-                                        scope.launch {
-                                            repository.applySourcePatchesAndRetrigger(
-                                                token = githubToken,
-                                                repoFullName = activeRepo,
-                                                patches = pendingPatches
-                                            ).onSuccess { sha ->
-                                                onAttemptEvent("Fix pushed (${sha.take(7)}), rebuild triggered")
-                                                pendingPatches = emptyList()
-                                                pendingPatchOriginals = emptyMap()
-                                                patchStatus = "Fix pushed " +
-                                                    "(${sha.take(7)}). A new build was " +
-                                                    "triggered on GitHub Actions."
-                                                Toast.makeText(
-                                                    context,
-                                                    "AI fix pushed — rebuilding on GitHub…",
-                                                    Toast.LENGTH_LONG
-                                                ).show()
-                                            }.onFailure { error ->
-                                                patchStatus = "Push failed: " +
-                                                    (error.localizedMessage
-                                                        ?: "unknown error")
-                                            }
-                                            isPatching = false
+                                        if (!isPatching) {
+                                            isPatching = true
+                                            scope.launch { pushPatches(pendingPatches) }
                                         }
                                     },
                                     enabled = !isPatching,
