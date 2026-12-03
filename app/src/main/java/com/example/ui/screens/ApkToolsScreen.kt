@@ -1019,7 +1019,7 @@ private fun writeAllBytes(context: Context, uri: Uri, bytes: ByteArray) {
         ?: throw IllegalStateException("Could not open the destination you chose.")
 }
 
-/** Writes every assets/** entry of the APK into a ZIP at [destination]. Returns file count. */
+// Writes every assets/ entry of the APK into a ZIP at [destination]. Returns file count.
 private fun extractAssetsToZip(context: Context, source: Uri, destination: Uri): Int {
     val input = context.contentResolver.openInputStream(source)
         ?: throw IllegalStateException("Could not open the picked APK.")

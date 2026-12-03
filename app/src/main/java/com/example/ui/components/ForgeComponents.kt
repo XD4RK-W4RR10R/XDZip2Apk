@@ -364,7 +364,7 @@ fun WebPreviewDialog(
                                 settings.allowFileAccess = config.allowFileAccess
                                 settings.allowContentAccess = true
                                 settings.mediaPlaybackRequiresUserGesture = false
-                                settings.geolocationEnabled = config.permLocation
+                                settings.setGeolocationEnabled(config.permLocation)
                                 settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                                 settings.setSupportZoom(config.zoomEnabled)
                                 settings.builtInZoomControls = config.zoomEnabled

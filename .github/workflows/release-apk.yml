@@ -81,7 +81,7 @@ jobs:
         env:
           JAVA_TOOL_OPTIONS: "-Djava.awt.headless=true"
         run: |
-          gradle :app:assembleRelease :app:bundleRelease :app:assembleDebug --no-daemon --no-parallel --max-workers=2 --no-configuration-cache -Pksp.incremental=false -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Djava.awt.headless=true -Dfile.encoding=UTF-8"
+          gradle :app:assembleRelease :app:bundleRelease :app:assembleDebug --no-daemon --no-parallel --max-workers=2 --no-configuration-cache --no-build-cache -Pksp.incremental=false -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Djava.awt.headless=true -Dfile.encoding=UTF-8"
 
       - name: Collect and verify artifacts
         run: |

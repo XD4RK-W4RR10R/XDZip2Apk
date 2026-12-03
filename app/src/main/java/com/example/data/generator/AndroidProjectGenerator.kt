@@ -812,17 +812,17 @@ object AndroidProjectGenerator {
                 Regex("""(?i)(^|.*/)app/build\.gradle(\.kts)?$""").matches(path) -> {
                     var text = file.bytes.toString(Charsets.UTF_8)
                     // applicationId (Kotlin DSL: applicationId = "x" / Groovy: applicationId "x")
-                    text = text.replaceFirst(
-                        Regex("""(?m)^([ \t]*applicationId[ \t]*(?:=[ \t]*)?)["'][^"']*["']""")
-                    ) { m -> "${m.groupValues[1]}\"$pkg\"" }
+                    text = replaceFirstMatch(text, Regex("""(?m)^([ \t]*applicationId[ \t]*(?:=[ \t]*)?)["'][^"']*["']""")) { m ->
+                        "${m.groupValues[1]}\"$pkg\""
+                    }
                     // versionName literal only; leaves flutterVersionName / variable references untouched
-                    text = text.replaceFirst(
-                        Regex("""(?m)^([ \t]*versionName[ \t]*(?:=[ \t]*)?)["'][^"']*["']""")
-                    ) { m -> "${m.groupValues[1]}\"$versionName\"" }
+                    text = replaceFirstMatch(text, Regex("""(?m)^([ \t]*versionName[ \t]*(?:=[ \t]*)?)["'][^"']*["']""")) { m ->
+                        "${m.groupValues[1]}\"$versionName\""
+                    }
                     // versionCode literal only; leaves flutterVersionCode.toInteger() etc. untouched
-                    text = text.replaceFirst(
-                        Regex("""(?m)^([ \t]*versionCode[ \t]*(?:=[ \t]*)?)\d+""")
-                    ) { m -> "${m.groupValues[1]}$versionCode" }
+                    text = replaceFirstMatch(text, Regex("""(?m)^([ \t]*versionCode[ \t]*(?:=[ \t]*)?)\d+""")) { m ->
+                        "${m.groupValues[1]}$versionCode"
+                    }
                     file.copy(bytes = text.toByteArray(Charsets.UTF_8))
                 }
                 path.equals("pubspec.yaml", ignoreCase = true) -> {
@@ -1506,6 +1506,18 @@ object AndroidProjectGenerator {
                 }
             }
         """.trimIndent()
+    }
+
+
+    private fun replaceFirstMatch(
+        input: String,
+        regex: Regex,
+        transform: (MatchResult) -> String
+    ): String {
+        val match = regex.find(input) ?: return input
+        return input.substring(0, match.range.first) +
+            transform(match) +
+            input.substring(match.range.last + 1)
     }
 
     private fun buildFallbackVectorIcon(accentHex: String): String = """
