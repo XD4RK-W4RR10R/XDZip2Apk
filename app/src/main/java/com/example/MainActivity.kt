@@ -315,7 +315,7 @@ fun ApkForgeApp(
                         containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                         modifier = Modifier
                             .fillMaxHeight()
-                            .border(width = 1.dp, brush = ForgeGradientBrush)
+                            .border(1.dp, ForgeGradientBrush, androidx.compose.ui.graphics.RectangleShape)
                     ) {
                         NAV_TABS.forEach { tab ->
                             val selected = currentRoute == tab.route
