@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>XD AI Studio — ZIP / HTML / URL to Signed Native APK &amp; AAB</title>
+<meta name="description" content="XD AI Studio converts AI Studio ZIP, HTML and website URLs into signed native Android APK &amp; AAB — on-device, via GitHub Actions, or your own build server.">
+<style>
+  :root{
+    --ink:#050a16;
+    --ink-2:#0d1b36;
+    --ink-3:#211447;
+    --card:rgba(255,255,255,.045);
+    --card-border:rgba(255,255,255,.10);
+    --text:#eef2fb;
+    --muted:#a7b3cc;
+    --emerald:#00e69a;
+    --emerald-2:#00d084;
+    --amber:#ffb020;
+    --violet:#8b5cf6;
+    --grad:linear-gradient(120deg,var(--emerald) 0%,var(--amber) 52%,var(--violet) 100%);
+    --cut:polygon(0 14px,14px 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%);
+    --cut-sm:polygon(0 10px,10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth}
+  body{
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+    background:
+      radial-gradient(560px 380px at 8% -4%,rgba(0,230,154,.16),transparent 62%),
+      radial-gradient(620px 420px at 96% 6%,rgba(139,92,246,.20),transparent 62%),
+      radial-gradient(520px 360px at 50% 108%,rgba(255,176,32,.12),transparent 62%),
+      linear-gradient(165deg,var(--ink) 0%,var(--ink-2) 55%,var(--ink-3) 130%);
+    background-attachment:fixed;
+    color:var(--text);
+    line-height:1.6;
+    min-height:100vh;
+    overflow-x:hidden;
+  }
+  body::before{
+    content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+    background-image:radial-gradient(rgba(255,255,255,.13) 1px,transparent 1.4px);
+    background-size:26px 26px;
+    mask-image:linear-gradient(to bottom,rgba(0,0,0,.85),rgba(0,0,0,.25) 70%,transparent);
+    -webkit-mask-image:linear-gradient(to bottom,rgba(0,0,0,.85),rgba(0,0,0,.25) 70%,transparent);
+  }
+  .wrap{position:relative;z-index:1;max-width:1080px;margin:0 auto;padding:0 20px}
+
+  /* ---------- nav ---------- */
+  nav{
+    display:flex;align-items:center;justify-content:space-between;gap:14px;
+    padding:20px 0;
+  }
+  .brand{display:flex;align-items:center;gap:12px;text-decoration:none;color:var(--text)}
+  .brand-mark{
+    width:42px;height:42px;flex:0 0 42px;clip-path:var(--cut-sm);
+    background:var(--grad);display:grid;place-items:center;
+    box-shadow:0 8px 26px rgba(0,230,154,.28);
+  }
+  .brand-mark svg{width:26px;height:26px;display:block}
+  .brand-name{font-weight:800;letter-spacing:.02em;font-size:1.05rem;line-height:1.15}
+  .brand-sub{font-size:.68rem;letter-spacing:.22em;color:var(--muted);font-weight:600}
+  .nav-links{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+  .nav-links a{
+    color:var(--muted);text-decoration:none;font-size:.9rem;font-weight:600;
+    padding:8px 14px;clip-path:var(--cut-sm);background:var(--card);
+    border:1px solid var(--card-border);transition:color .18s,background .18s;
+  }
+  .nav-links a:hover{color:var(--text);background:rgba(255,255,255,.09)}
+
+  /* ---------- hero ---------- */
+  .hero{text-align:center;padding:56px 0 40px}
+  .eyebrow{
+    display:inline-block;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    font-size:.72rem;letter-spacing:.28em;font-weight:700;color:var(--emerald);
+    padding:7px 16px;clip-path:var(--cut-sm);
+    background:rgba(0,230,154,.08);border:1px solid rgba(0,230,154,.32);
+    margin-bottom:24px;
+  }
+  h1{
+    font-size:clamp(2.4rem,7vw,4.4rem);font-weight:900;line-height:1.05;letter-spacing:-.015em;
+  }
+  h1 .grad{
+    background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent;
+  }
+  .tagline{
+    max-width:680px;margin:22px auto 0;color:var(--muted);
+    font-size:clamp(1rem,2.6vw,1.18rem);
+  }
+  .tagline strong{color:var(--text)}
+  .cta{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;margin-top:34px}
+  .btn{
+    display:inline-flex;align-items:center;gap:10px;text-decoration:none;font-weight:800;
+    padding:15px 30px;clip-path:var(--cut-sm);font-size:1rem;transition:transform .16s,box-shadow .16s,background .16s;
+  }
+  .btn svg{width:19px;height:19px;flex:0 0 19px}
+  .btn-primary{
+    background:var(--grad);color:#08131f;
+    box-shadow:0 12px 34px rgba(255,176,32,.26),0 4px 16px rgba(0,230,154,.22);
+  }
+  .btn-primary:hover{transform:translateY(-2px);box-shadow:0 18px 42px rgba(255,176,32,.34),0 6px 20px rgba(0,230,154,.28)}
+  .btn-ghost{
+    background:rgba(255,255,255,.06);color:var(--text);
+    border:1px solid var(--card-border);
+  }
+  .btn-ghost:hover{transform:translateY(-2px);background:rgba(255,255,255,.11)}
+  .hero-note{margin-top:18px;font-size:.86rem;color:var(--muted)}
+  .pills{display:flex;gap:9px;justify-content:center;flex-wrap:wrap;margin-top:30px}
+  .pill{
+    font-size:.8rem;font-weight:700;color:var(--muted);padding:6px 14px;
+    clip-path:var(--cut-sm);background:var(--card);border:1px solid var(--card-border);
+  }
+  .pill b{color:var(--emerald)}
+
+  /* ---------- sections ---------- */
+  section{padding:52px 0 8px}
+  .sec-head{text-align:center;margin-bottom:34px}
+  .sec-eyebrow{
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    font-size:.7rem;letter-spacing:.3em;font-weight:700;color:var(--amber);
+  }
+  h2{font-size:clamp(1.6rem,4.5vw,2.3rem);font-weight:850;letter-spacing:-.01em;margin-top:8px}
+  .sec-sub{color:var(--muted);max-width:620px;margin:10px auto 0}
+
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  .card{
+    position:relative;background:var(--card);border:1px solid var(--card-border);
+    clip-path:var(--cut);padding:26px 24px 24px;transition:transform .18s,background .18s;
+  }
+  .card::before{
+    content:"";position:absolute;inset:0 0 auto 0;height:3px;background:var(--grad);opacity:.85;
+  }
+  .card:hover{transform:translateY(-4px);background:rgba(255,255,255,.07)}
+  .card-icon{
+    width:46px;height:46px;clip-path:var(--cut-sm);display:grid;place-items:center;
+    background:rgba(0,230,154,.10);border:1px solid rgba(0,230,154,.28);margin-bottom:16px;
+  }
+  .card-icon svg{width:24px;height:24px;stroke:var(--emerald)}
+  .card:nth-child(3n+2) .card-icon{background:rgba(255,176,32,.10);border-color:rgba(255,176,32,.30)}
+  .card:nth-child(3n+2) .card-icon svg{stroke:var(--amber)}
+  .card:nth-child(3n) .card-icon{background:rgba(139,92,246,.12);border-color:rgba(139,92,246,.34)}
+  .card:nth-child(3n) .card-icon svg{stroke:#b79bff}
+  .card h3{font-size:1.06rem;font-weight:800;margin-bottom:7px}
+  .card p{color:var(--muted);font-size:.93rem}
+
+  /* ---------- steps ---------- */
+  .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;counter-reset:step}
+  .step{
+    position:relative;background:var(--card);border:1px solid var(--card-border);
+    clip-path:var(--cut);padding:30px 24px 24px;text-align:center;
+  }
+  .step-num{
+    width:52px;height:52px;margin:0 auto 16px;clip-path:var(--cut-sm);
+    background:var(--grad);color:#08131f;font-weight:900;font-size:1.35rem;
+    display:grid;place-items:center;box-shadow:0 10px 28px rgba(255,176,32,.24);
+  }
+  .step h3{font-size:1.05rem;font-weight:800;margin-bottom:7px}
+  .step p{color:var(--muted);font-size:.93rem}
+
+  /* ---------- providers ---------- */
+  .providers{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  .provider{
+    background:var(--card);border:1px solid var(--card-border);
+    clip-path:var(--cut);padding:26px 24px;text-align:center;transition:transform .18s,background .18s;
+  }
+  .provider:hover{transform:translateY(-4px);background:rgba(255,255,255,.07)}
+  .provider .free{
+    display:inline-block;font-size:.68rem;font-weight:800;letter-spacing:.18em;
+    color:#08131f;background:var(--emerald);padding:3px 11px;clip-path:var(--cut-sm);margin-bottom:13px;
+  }
+  .provider:nth-child(2) .free{background:var(--amber)}
+  .provider:nth-child(3) .free{background:#b79bff}
+  .provider h3{font-size:1.18rem;font-weight:850}
+  .provider p{color:var(--muted);font-size:.92rem;margin-top:6px}
+  .ai-note{text-align:center;color:var(--muted);font-size:.92rem;margin-top:20px}
+  .ai-note b{color:var(--text)}
+
+  /* ---------- download band ---------- */
+  .band{
+    margin:64px 0 8px;text-align:center;padding:48px 26px;clip-path:var(--cut);
+    background:
+      radial-gradient(420px 220px at 15% 0%,rgba(0,230,154,.20),transparent 65%),
+      radial-gradient(420px 220px at 85% 100%,rgba(139,92,246,.24),transparent 65%),
+      rgba(255,255,255,.05);
+    border:1px solid var(--card-border);
+  }
+  .band h2{margin:0 0 10px}
+  .band p{color:var(--muted);max-width:560px;margin:0 auto 26px}
+
+  footer{
+    margin-top:64px;padding:34px 0 44px;border-top:1px solid var(--card-border);
+    text-align:center;color:var(--muted);font-size:.9rem;
+  }
+  footer .author{color:var(--text);font-weight:700}
+  footer a{color:var(--emerald);text-decoration:none}
+  footer a:hover{text-decoration:underline}
+  footer .license{max-width:640px;margin:10px auto 0;font-size:.84rem}
+
+  @media (max-width:860px){
+    .grid,.steps,.providers{grid-template-columns:repeat(2,1fr)}
+  }
+  @media (max-width:560px){
+    .grid,.steps,.providers{grid-template-columns:1fr}
+    .hero{padding:38px 0 28px}
+    .btn{width:100%;justify-content:center}
+    .nav-links a{padding:7px 10px;font-size:.83rem}
+    .brand-sub{display:none}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <nav>
+    <a class="brand" href="#">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none"><path d="M13 2 4.5 13.5H11L9.8 22 19 10h-6.5L13 2Z" fill="#08131f"/></svg>
+      </span>
+      <span>
+        <span class="brand-name">XD AI Studio</span><br>
+        <span class="brand-sub">ZIP &rarr; NATIVE APK + AAB</span>
+      </span>
+    </a>
+    <div class="nav-links">
+      <a href="#features">Features</a>
+      <a href="#how">How it works</a>
+      <a href="#ai">AI providers</a>
+      <a href="https://github.com/XD4RK-W4RR10R/GAISZip2Apk">GitHub</a>
+    </div>
+  </nav>
+
+  <header class="hero">
+    <span class="eyebrow">XD://FORGE &mdash; ANDROID APP BUILDER</span>
+    <h1>Your project,<br><span class="grad">forged into an app.</span></h1>
+    <p class="tagline">
+      <strong>XD AI Studio</strong> converts AI Studio ZIP, HTML and website URLs into
+      <strong>signed native Android APK &amp; AAB</strong> &mdash; right on your phone,
+      through GitHub Actions, or on your own build server.
+    </p>
+    <div class="cta">
+      <a class="btn btn-primary" href="https://github.com/XD4RK-W4RR10R/GAISZip2Apk/releases/latest">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5M4 20h16"/></svg>
+        Download latest release
+      </a>
+      <a class="btn btn-ghost" href="https://github.com/XD4RK-W4RR10R/GAISZip2Apk">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5A11.5 11.5 0 0 0 .5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56v-2.17c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.75 2.69 1.25 3.34.95.1-.74.4-1.25.72-1.53-2.55-.29-5.23-1.28-5.23-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.38-5.25 1.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.68.8.56A11.52 11.52 0 0 0 23.5 12 11.5 11.5 0 0 0 12 .5Z"/></svg>
+        View on GitHub
+      </a>
+    </div>
+    <p class="hero-note">Free to use &middot; Android 7.0+ &middot; Signed release APK &amp; Play-ready AAB</p>
+    <div class="pills">
+      <span class="pill"><b>ZIP</b> &rarr; APK</span>
+      <span class="pill"><b>HTML</b> &rarr; APK</span>
+      <span class="pill"><b>URL</b> &rarr; APK</span>
+      <span class="pill"><b>Native</b> project &rarr; native app</span>
+      <span class="pill"><b>AAB</b> for Play Store</span>
+    </div>
+  </header>
+
+  <section id="features">
+    <div class="sec-head">
+      <div class="sec-eyebrow">XD://FEATURES</div>
+      <h2>Everything in one forge</h2>
+      <p class="sec-sub">From first import to a signed, installable app &mdash; with the tools around it built in.</p>
+    </div>
+    <div class="grid">
+      <div class="card">
+        <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3m0 12v3M3 12h3m12 0h3"/><circle cx="12" cy="12" r="3.2"/></svg></div>
+        <h3>Auto-detect: native vs web</h3>
+        <p>Drop in a project and XD AI Studio works out what it is. Native Android projects stay fully native; web and HTML projects become a polished native-shell app.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/></svg></div>
+        <h3>On-device instant app</h3>
+        <p>Web, HTML and URL projects can be packaged into an installable APK directly on the phone &mdash; no computer, no waiting for a cloud queue.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18a4.5 4.5 0 1 1 .6-8.96A5.5 5.5 0 0 1 18.3 11 3.8 3.8 0 0 1 17.5 18H7Z"/></svg></div>
+        <h3>GitHub Actions cloud build</h3>
+        <p>Full native compilation runs free on GitHub Actions in your own private builder repository, producing signed APK and AAB with build tracking and notifications.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M6.5 7.5h.01M6.5 16.5h.01"/></svg></div>
+        <h3>Your own build server</h3>
+        <p>Prefer full control? A ready-to-run Linux build-server kit is included, so builds can run on hardware you own.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4.5 13.5H11L9.8 22 19 10h-6.5L13 2Z"/></svg></div>
+        <h3>AI auto-fix</h3>
+        <p>When a build fails, AI reads the error, patches the source and rebuilds &mdash; automatically, with attempt history and a diff preview. Free providers, your own key.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4.2 4.2 0 0 0-5.6 5L3 17.4V21h3.6l6.1-6.1a4.2 4.2 0 0 0 5-5.6l-2.9 2.9-2.3-.7-.7-2.3 2.9-2.9Z"/></svg></div>
+        <h3>APK tools</h3>
+        <p>Inspect any APK or AAB, compare two builds, rename the app, replace its icon, re-sign it, analyse size and permissions, or convert AAB back to APK.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12S6 5 12 5s9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7Z"/><circle cx="12" cy="12" r="3"/></svg></div>
+        <h3>Live preview</h3>
+        <p>Preview your app before installing it, so you can check the result first and only ship when it looks right.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 8 9 6 9-6"/></svg></div>
+        <h3>AdMob built in</h3>
+        <p>Add your own AdMob banner and interstitial IDs to cloud-built apps and start earning from the apps you publish.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 5.8v5.4c0 4.6 3 7.7 7 9.3 4-1.6 7-4.7 7-9.3V5.8L12 3Z"/><path d="m9 11.6 2.2 2.2L15.4 9.6"/></svg></div>
+        <h3>Stable signing identity</h3>
+        <p>Your signing key is created once and kept safely &mdash; every update installs over the last, and your Play Store identity stays yours.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h11l3 3v13H5V4Z"/><path d="M9 9h6M9 13h6M9 17h4"/></svg></div>
+        <h3>Play listing generator</h3>
+        <p>Draft a complete Play Store listing &mdash; title, descriptions and keywords with live character counters &mdash; ready to paste into Play Console.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><circle cx="12" cy="12" r="3.4"/><path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3"/></svg></div>
+        <h3>Icon generator</h3>
+        <p>Design a launcher icon in seconds with gradient presets, letter styles and shapes &mdash; exported at full resolution for your app.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5 12 4l8 4.5v7L12 20l-8-4.5v-7Z"/><path d="M4 8.5 12 13l8-4.5M12 13v7"/></svg></div>
+        <h3>ZIP creator &amp; templates</h3>
+        <p>Package a project into a clean ZIP, or start from ready HTML templates &mdash; portfolio, business, shop, blog and more &mdash; and forge an app from them.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="how">
+    <div class="sec-head">
+      <div class="sec-eyebrow">XD://WORKFLOW</div>
+      <h2>How it works</h2>
+      <p class="sec-sub">Three steps from project files to an app on your home screen.</p>
+    </div>
+    <div class="steps">
+      <div class="step">
+        <div class="step-num">1</div>
+        <h3>Bring your project</h3>
+        <p>Import an AI Studio ZIP, a single HTML file, a website URL or a native Android project. XD AI Studio detects the type automatically.</p>
+      </div>
+      <div class="step">
+        <div class="step-num">2</div>
+        <h3>Make it yours</h3>
+        <p>Set the app name, package, icon, version and options like AdMob or deep links. The readiness checklist shows when everything is set.</p>
+      </div>
+      <div class="step">
+        <div class="step-num">3</div>
+        <h3>Build &amp; install</h3>
+        <p>Build instantly on-device, or compile natively in the cloud or on your server. Download the signed APK/AAB and install or publish it.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="ai">
+    <div class="sec-head">
+      <div class="sec-eyebrow">XD://AI-ENGINE</div>
+      <h2>Free AI that fixes your builds</h2>
+      <p class="sec-sub">Bring your own free API key from any of these providers. If a build breaks, the AI diagnoses it, patches the code and rebuilds.</p>
+    </div>
+    <div class="providers">
+      <div class="provider">
+        <span class="free">FREE KEY</span>
+        <h3>Gemini</h3>
+        <p>Google AI Studio&rsquo;s free tier &mdash; strong all-round diagnosis and patching for Android build errors.</p>
+      </div>
+      <div class="provider">
+        <span class="free">FREE KEY</span>
+        <h3>Groq</h3>
+        <p>Very fast open-model inference on a generous free plan &mdash; quick fixes with no card required.</p>
+      </div>
+      <div class="provider">
+        <span class="free">FREE KEY</span>
+        <h3>OpenRouter</h3>
+        <p>Free coding models through one key &mdash; a solid alternative when you want a second opinion.</p>
+      </div>
+    </div>
+    <p class="ai-note">Switch providers in one tap inside the app. <b>Your keys stay on your device</b> &mdash; they are never uploaded anywhere except to the provider you chose.</p>
+  </section>
+
+  <div class="band">
+    <h2>Ready to forge your first app?</h2>
+    <p>Download the latest signed release and turn your next project into an installable Android app today.</p>
+    <a class="btn btn-primary" href="https://github.com/XD4RK-W4RR10R/GAISZip2Apk/releases/latest">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5M4 20h16"/></svg>
+      Download XD AI Studio
+    </a>
+  </div>
+
+  <footer>
+    <p><span class="author">XD AI Studio</span> by <span class="author">XD Jibon Mahmud</span> (XD4RK-W4RR10R)</p>
+    <p style="margin-top:6px"><a href="https://github.com/XD4RK-W4RR10R/GAISZip2Apk">GitHub repository</a> &middot; <a href="https://github.com/XD4RK-W4RR10R/GAISZip2Apk/releases/latest">Latest release</a></p>
+    <p class="license">Proprietary software &mdash; all rights reserved. The source is visible for reference; reuse, copying or redistribution is restricted. See the <a href="https://github.com/XD4RK-W4RR10R/GAISZip2Apk/blob/main/LICENSE">LICENSE</a> in the repository for the full terms.</p>
+  </footer>
+
+</div>
+</body>
+</html>
