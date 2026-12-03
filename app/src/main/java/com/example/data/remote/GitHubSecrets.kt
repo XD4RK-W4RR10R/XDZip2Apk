@@ -375,10 +375,10 @@ internal object Poly1305 {
 
 internal object Blake2b {
     private val iv = longArrayOf(
-        0x6a09e667f3bcc908L, 0xbb67ae8584caa73bL,
-        0x3c6ef372fe94f82bL, 0xa54ff53a5f1d36f1L,
-        0x510e527fade682d1L, 0x9b05688c2b3e6c1fL,
-        0x1f83d9abfb41bd6bL, 0x5be0cd19137e2179L
+        0x6a09e667f3bcc908uL.toLong(), 0xbb67ae8584caa73buL.toLong(),
+        0x3c6ef372fe94f82buL.toLong(), 0xa54ff53a5f1d36f1uL.toLong(),
+        0x510e527fade682d1uL.toLong(), 0x9b05688c2b3e6c1fuL.toLong(),
+        0x1f83d9abfb41bd6buL.toLong(), 0x5be0cd19137e2179uL.toLong()
     )
     private val sigma = arrayOf(
         intArrayOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15),

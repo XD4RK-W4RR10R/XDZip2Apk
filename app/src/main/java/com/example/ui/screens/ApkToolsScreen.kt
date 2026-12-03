@@ -962,7 +962,7 @@ private fun inspectApk(
             assetEntryCount = entries.count { it.name.startsWith("assets/") },
             launcherIcons = findLauncherIcons(tempFile, entries),
             adaptiveIconXmlCount = entries.count {
-                Regex("(?i)(^|/)mipmap-anydpi-v26/ic_launcher[^/]*\.xml$").containsMatchIn(it.name)
+                Regex("(?i)(^|/)mipmap-anydpi-v26/ic_launcher[^/]*\\.xml$").containsMatchIn(it.name)
             }
         )
     } catch (e: Exception) {
