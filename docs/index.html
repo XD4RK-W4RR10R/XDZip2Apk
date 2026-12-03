@@ -67,6 +67,13 @@
     border:1px solid var(--card-border);transition:color .18s,background .18s;
   }
   .nav-links a:hover{color:var(--text);background:rgba(255,255,255,.09)}
+  .lang-toggle{display:inline-flex;clip-path:var(--cut-sm);background:var(--card);border:1px solid var(--card-border);overflow:hidden}
+  .lang-toggle button{
+    appearance:none;border:0;background:transparent;color:var(--muted);cursor:pointer;
+    font:inherit;font-size:.88rem;font-weight:800;padding:8px 13px;transition:color .18s,background .18s;
+  }
+  .lang-toggle button:hover{color:var(--text)}
+  .lang-toggle button.active{background:var(--grad);color:#08131f}
 
   /* ---------- hero ---------- */
   .hero{text-align:center;padding:56px 0 40px}
@@ -218,21 +225,29 @@
       </span>
       <span>
         <span class="brand-name">XD AI Studio</span><br>
-        <span class="brand-sub">ZIP &rarr; NATIVE APK + AAB</span>
+        <span class="brand-sub" data-en="ZIP &rarr; NATIVE APK + AAB" data-bn="ZIP &rarr; নেটিভ APK + AAB">ZIP &rarr; NATIVE APK + AAB</span>
       </span>
     </a>
     <div class="nav-links">
-      <a href="#features">Features</a>
-      <a href="#how">How it works</a>
-      <a href="#ai">AI providers</a>
+      <a href="#features" data-en="Features" data-bn="ফিচার">Features</a>
+      <a href="#how" data-en="How it works" data-bn="কীভাবে কাজ করে">How it works</a>
+      <a href="#ai" data-en="AI providers" data-bn="AI প্রোভাইডার">AI providers</a>
       <a href="https://github.com/XD4RK-W4RR10R/GAISZip2Apk">GitHub</a>
+      <span class="lang-toggle" role="group" aria-label="Language / ভাষা">
+        <button type="button" data-lang-btn="en" class="active">EN</button>
+        <button type="button" data-lang-btn="bn">বাংলা</button>
+      </span>
     </div>
   </nav>
 
   <header class="hero">
-    <span class="eyebrow">XD://FORGE &mdash; ANDROID APP BUILDER</span>
-    <h1>Your project,<br><span class="grad">forged into an app.</span></h1>
-    <p class="tagline">
+    <span class="eyebrow" data-en="XD://FORGE &mdash; ANDROID APP BUILDER" data-bn="XD://FORGE &mdash; অ্যান্ড্রয়েড অ্যাপ বিল্ডার">XD://FORGE &mdash; ANDROID APP BUILDER</span>
+    <h1 data-en="Your project,<br><span class='grad'>forged into an app.</span>" data-bn="আপনার প্রজেক্ট,<br><span class='grad'>হয়ে যাক অ্যাপ।</span>">Your project,<br><span class="grad">forged into an app.</span></h1>
+    <p class="tagline" data-en="<strong>XD AI Studio</strong> converts AI Studio ZIP, HTML and website URLs into
+      <strong>signed native Android APK &amp; AAB</strong> &mdash; right on your phone,
+      through GitHub Actions, or on your own build server." data-bn="<strong>XD AI Studio</strong> AI Studio ZIP, HTML আর ওয়েবসাইট URL-কে
+      <strong>সাইন করা নেটিভ অ্যান্ড্রয়েড APK ও AAB</strong>-তে রূপান্তর করে &mdash; সরাসরি আপনার ফোনে,
+      GitHub Actions দিয়ে, অথবা নিজের বিল্ড সার্ভারে।">
       <strong>XD AI Studio</strong> converts AI Studio ZIP, HTML and website URLs into
       <strong>signed native Android APK &amp; AAB</strong> &mdash; right on your phone,
       through GitHub Actions, or on your own build server.
@@ -240,159 +255,187 @@
     <div class="cta">
       <a class="btn btn-primary" href="https://github.com/XD4RK-W4RR10R/GAISZip2Apk/releases/latest">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5M4 20h16"/></svg>
-        Download latest release
+        <span data-en="Download latest release" data-bn="সর্বশেষ রিলিজ ডাউনলোড করুন">Download latest release</span>
       </a>
       <a class="btn btn-ghost" href="https://github.com/XD4RK-W4RR10R/GAISZip2Apk">
         <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5A11.5 11.5 0 0 0 .5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56v-2.17c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.75 2.69 1.25 3.34.95.1-.74.4-1.25.72-1.53-2.55-.29-5.23-1.28-5.23-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.38-5.25 1.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.68.8.56A11.52 11.52 0 0 0 23.5 12 11.5 11.5 0 0 0 12 .5Z"/></svg>
-        View on GitHub
+        <span data-en="View on GitHub" data-bn="GitHub-এ দেখুন">View on GitHub</span>
       </a>
     </div>
-    <p class="hero-note">Free to use &middot; Android 7.0+ &middot; Signed release APK &amp; Play-ready AAB</p>
+    <p class="hero-note" data-en="Free to use &middot; Android 7.0+ &middot; Signed release APK &amp; Play-ready AAB" data-bn="বিনামূল্যে ব্যবহার &middot; Android 7.0+ &middot; সাইন করা রিলিজ APK ও Play-এর জন্য তৈরি AAB">Free to use &middot; Android 7.0+ &middot; Signed release APK &amp; Play-ready AAB</p>
     <div class="pills">
       <span class="pill"><b>ZIP</b> &rarr; APK</span>
       <span class="pill"><b>HTML</b> &rarr; APK</span>
       <span class="pill"><b>URL</b> &rarr; APK</span>
-      <span class="pill"><b>Native</b> project &rarr; native app</span>
-      <span class="pill"><b>AAB</b> for Play Store</span>
+      <span class="pill" data-en="<b>Native</b> project &rarr; native app" data-bn="<b>নেটিভ</b> প্রজেক্ট &rarr; নেটিভ অ্যাপ"><b>Native</b> project &rarr; native app</span>
+      <span class="pill" data-en="<b>AAB</b> for Play Store" data-bn="<b>AAB</b> Play Store-এর জন্য"><b>AAB</b> for Play Store</span>
     </div>
   </header>
 
   <section id="features">
     <div class="sec-head">
-      <div class="sec-eyebrow">XD://FEATURES</div>
-      <h2>Everything in one forge</h2>
-      <p class="sec-sub">From first import to a signed, installable app &mdash; with the tools around it built in.</p>
+      <div class="sec-eyebrow" data-en="XD://FEATURES" data-bn="XD://ফিচার">XD://FEATURES</div>
+      <h2 data-en="Everything in one forge" data-bn="সবকিছু এক ফোর্জেই">Everything in one forge</h2>
+      <p class="sec-sub" data-en="From first import to a signed, installable app &mdash; with the tools around it built in." data-bn="প্রথম ইমপোর্ট থেকে সাইন করা, ইনস্টলযোগ্য অ্যাপ পর্যন্ত &mdash; দরকারি সব টুল ভেতরেই তৈরি।">From first import to a signed, installable app &mdash; with the tools around it built in.</p>
     </div>
     <div class="grid">
       <div class="card">
         <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3m0 12v3M3 12h3m12 0h3"/><circle cx="12" cy="12" r="3.2"/></svg></div>
-        <h3>Auto-detect: native vs web</h3>
-        <p>Drop in a project and XD AI Studio works out what it is. Native Android projects stay fully native; web and HTML projects become a polished native-shell app.</p>
+        <h3 data-en="Auto-detect: native vs web" data-bn="অটো-ডিটেক্ট: নেটিভ নাকি ওয়েব">Auto-detect: native vs web</h3>
+        <p data-en="Drop in a project and XD AI Studio works out what it is. Native Android projects stay fully native; web and HTML projects become a polished native-shell app." data-bn="প্রজেক্ট দিলেই XD AI Studio বুঝে নেয় এটি কী ধরনের। নেটিভ অ্যান্ড্রয়েড প্রজেক্ট পুরোপুরি নেটিভই থাকে; ওয়েব ও HTML প্রজেক্ট হয়ে যায় সুন্দর নেটিভ-শেল অ্যাপ।">Drop in a project and XD AI Studio works out what it is. Native Android projects stay fully native; web and HTML projects become a polished native-shell app.</p>
       </div>
       <div class="card">
         <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/></svg></div>
-        <h3>On-device instant app</h3>
-        <p>Web, HTML and URL projects can be packaged into an installable APK directly on the phone &mdash; no computer, no waiting for a cloud queue.</p>
+        <h3 data-en="On-device instant app" data-bn="ফোনেই তাৎক্ষণিক অ্যাপ">On-device instant app</h3>
+        <p data-en="Web, HTML and URL projects can be packaged into an installable APK directly on the phone &mdash; no computer, no waiting for a cloud queue." data-bn="ওয়েব, HTML আর URL প্রজেক্ট সরাসরি ফোনেই ইনস্টলযোগ্য APK বানানো যায় &mdash; কম্পিউটার লাগে না, ক্লাউডের লাইনে অপেক্ষাও নয়।">Web, HTML and URL projects can be packaged into an installable APK directly on the phone &mdash; no computer, no waiting for a cloud queue.</p>
       </div>
       <div class="card">
         <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18a4.5 4.5 0 1 1 .6-8.96A5.5 5.5 0 0 1 18.3 11 3.8 3.8 0 0 1 17.5 18H7Z"/></svg></div>
-        <h3>GitHub Actions cloud build</h3>
-        <p>Full native compilation runs free on GitHub Actions in your own private builder repository, producing signed APK and AAB with build tracking and notifications.</p>
+        <h3 data-en="GitHub Actions cloud build" data-bn="GitHub Actions ক্লাউড বিল্ড">GitHub Actions cloud build</h3>
+        <p data-en="Full native compilation runs free on GitHub Actions in your own private builder repository, producing signed APK and AAB with build tracking and notifications." data-bn="সম্পূর্ণ নেটিভ কম্পাইলেশন আপনার নিজের প্রাইভেট বিল্ডার রিপোজিটরিতে GitHub Actions-এ বিনামূল্যে চলে, বিল্ড ট্র্যাকিং ও নোটিফিকেশনসহ সাইন করা APK ও AAB তৈরি হয়।">Full native compilation runs free on GitHub Actions in your own private builder repository, producing signed APK and AAB with build tracking and notifications.</p>
       </div>
       <div class="card">
         <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M6.5 7.5h.01M6.5 16.5h.01"/></svg></div>
-        <h3>Your own build server</h3>
-        <p>Prefer full control? A ready-to-run Linux build-server kit is included, so builds can run on hardware you own.</p>
+        <h3 data-en="Your own build server" data-bn="নিজের বিল্ড সার্ভার">Your own build server</h3>
+        <p data-en="Prefer full control? A ready-to-run Linux build-server kit is included, so builds can run on hardware you own." data-bn="পুরো নিয়ন্ত্রণ চান? তৈরি Linux বিল্ড-সার্ভার কিট দেওয়া আছে, ফলে নিজের হার্ডওয়্যারেই বিল্ড চালাতে পারবেন।">Prefer full control? A ready-to-run Linux build-server kit is included, so builds can run on hardware you own.</p>
       </div>
       <div class="card">
         <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4.5 13.5H11L9.8 22 19 10h-6.5L13 2Z"/></svg></div>
-        <h3>AI auto-fix</h3>
-        <p>When a build fails, AI reads the error, patches the source and rebuilds &mdash; automatically, with attempt history and a diff preview. Free providers, your own key.</p>
+        <h3 data-en="AI auto-fix" data-bn="AI অটো-ফিক্স">AI auto-fix</h3>
+        <p data-en="When a build fails, AI reads the error, patches the source and rebuilds &mdash; automatically, with attempt history and a diff preview. Free providers, your own key." data-bn="বিল্ড ব্যর্থ হলে AI এরর পড়ে, সোর্স কোড ঠিক করে আবার বিল্ড করে &mdash; নিজে নিজেই, চেষ্টার ইতিহাস ও ডিফ প্রিভিউসহ। ফ্রি প্রোভাইডার, নিজের কী।">When a build fails, AI reads the error, patches the source and rebuilds &mdash; automatically, with attempt history and a diff preview. Free providers, your own key.</p>
       </div>
       <div class="card">
         <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4.2 4.2 0 0 0-5.6 5L3 17.4V21h3.6l6.1-6.1a4.2 4.2 0 0 0 5-5.6l-2.9 2.9-2.3-.7-.7-2.3 2.9-2.9Z"/></svg></div>
-        <h3>APK tools</h3>
-        <p>Inspect any APK or AAB, compare two builds, rename the app, replace its icon, re-sign it, analyse size and permissions, or convert AAB back to APK.</p>
+        <h3 data-en="APK tools" data-bn="APK টুলস">APK tools</h3>
+        <p data-en="Inspect any APK or AAB, compare two builds, rename the app, replace its icon, re-sign it, analyse size and permissions, or convert AAB back to APK." data-bn="যেকোনো APK বা AAB পরীক্ষা করুন, দুটি বিল্ড তুলনা করুন, অ্যাপের নাম বদলান, আইকন পাল্টান, আবার সাইন করুন, সাইজ ও পারমিশন বিশ্লেষণ করুন, কিংবা AAB থেকে APK বানান।">Inspect any APK or AAB, compare two builds, rename the app, replace its icon, re-sign it, analyse size and permissions, or convert AAB back to APK.</p>
       </div>
       <div class="card">
         <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12S6 5 12 5s9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7Z"/><circle cx="12" cy="12" r="3"/></svg></div>
-        <h3>Live preview</h3>
-        <p>Preview your app before installing it, so you can check the result first and only ship when it looks right.</p>
+        <h3 data-en="Live preview" data-bn="লাইভ প্রিভিউ">Live preview</h3>
+        <p data-en="Preview your app before installing it, so you can check the result first and only ship when it looks right." data-bn="ইনস্টল করার আগেই অ্যাপটি দেখে নিন, যাতে ফলাফল যাচাই করে ঠিকঠাক হলেই প্রকাশ করতে পারেন।">Preview your app before installing it, so you can check the result first and only ship when it looks right.</p>
       </div>
       <div class="card">
         <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 8 9 6 9-6"/></svg></div>
-        <h3>AdMob built in</h3>
-        <p>Add your own AdMob banner and interstitial IDs to cloud-built apps and start earning from the apps you publish.</p>
+        <h3 data-en="AdMob built in" data-bn="AdMob ভেতরেই আছে">AdMob built in</h3>
+        <p data-en="Add your own AdMob banner and interstitial IDs to cloud-built apps and start earning from the apps you publish." data-bn="ক্লাউডে তৈরি অ্যাপে নিজের AdMob ব্যানার ও ইন্টারস্টিশিয়াল ID যোগ করুন আর প্রকাশিত অ্যাপ থেকে আয় শুরু করুন।">Add your own AdMob banner and interstitial IDs to cloud-built apps and start earning from the apps you publish.</p>
       </div>
       <div class="card">
         <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 5.8v5.4c0 4.6 3 7.7 7 9.3 4-1.6 7-4.7 7-9.3V5.8L12 3Z"/><path d="m9 11.6 2.2 2.2L15.4 9.6"/></svg></div>
-        <h3>Stable signing identity</h3>
-        <p>Your signing key is created once and kept safely &mdash; every update installs over the last, and your Play Store identity stays yours.</p>
+        <h3 data-en="Stable signing identity" data-bn="স্থায়ী সাইনিং পরিচয়">Stable signing identity</h3>
+        <p data-en="Your signing key is created once and kept safely &mdash; every update installs over the last, and your Play Store identity stays yours." data-bn="আপনার সাইনিং কী একবারই তৈরি হয় ও নিরাপদে থাকে &mdash; প্রতিটি আপডেট আগেরটির উপরেই ইনস্টল হয়, আর Play Store-এ আপনার পরিচয় আপনারই থাকে।">Your signing key is created once and kept safely &mdash; every update installs over the last, and your Play Store identity stays yours.</p>
       </div>
       <div class="card">
         <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h11l3 3v13H5V4Z"/><path d="M9 9h6M9 13h6M9 17h4"/></svg></div>
-        <h3>Play listing generator</h3>
-        <p>Draft a complete Play Store listing &mdash; title, descriptions and keywords with live character counters &mdash; ready to paste into Play Console.</p>
+        <h3 data-en="Play listing generator" data-bn="Play লিস্টিং জেনারেটর">Play listing generator</h3>
+        <p data-en="Draft a complete Play Store listing &mdash; title, descriptions and keywords with live character counters &mdash; ready to paste into Play Console." data-bn="সম্পূর্ণ Play Store লিস্টিং তৈরি করুন &mdash; টাইটেল, বিবরণ ও কীওয়ার্ড, লাইভ অক্ষর গণনাসহ &mdash; Play Console-এ বসানোর জন্য তৈরি।">Draft a complete Play Store listing &mdash; title, descriptions and keywords with live character counters &mdash; ready to paste into Play Console.</p>
       </div>
       <div class="card">
         <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><circle cx="12" cy="12" r="3.4"/><path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3"/></svg></div>
-        <h3>Icon generator</h3>
-        <p>Design a launcher icon in seconds with gradient presets, letter styles and shapes &mdash; exported at full resolution for your app.</p>
+        <h3 data-en="Icon generator" data-bn="আইকন জেনারেটর">Icon generator</h3>
+        <p data-en="Design a launcher icon in seconds with gradient presets, letter styles and shapes &mdash; exported at full resolution for your app." data-bn="গ্রেডিয়েন্ট প্রিসেট, অক্ষরের স্টাইল ও আকৃতি দিয়ে কয়েক সেকেন্ডেই লঞ্চার আইকন বানান &mdash; অ্যাপের জন্য পূর্ণ রেজোলিউশনে এক্সপোর্ট হয়।">Design a launcher icon in seconds with gradient presets, letter styles and shapes &mdash; exported at full resolution for your app.</p>
       </div>
       <div class="card">
         <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5 12 4l8 4.5v7L12 20l-8-4.5v-7Z"/><path d="M4 8.5 12 13l8-4.5M12 13v7"/></svg></div>
-        <h3>ZIP creator &amp; templates</h3>
-        <p>Package a project into a clean ZIP, or start from ready HTML templates &mdash; portfolio, business, shop, blog and more &mdash; and forge an app from them.</p>
+        <h3 data-en="ZIP creator &amp; templates" data-bn="ZIP ক্রিয়েটর ও টেমপ্লেট">ZIP creator &amp; templates</h3>
+        <p data-en="Package a project into a clean ZIP, or start from ready HTML templates &mdash; portfolio, business, shop, blog and more &mdash; and forge an app from them." data-bn="প্রজেক্টকে পরিষ্কার ZIP-এ গুছিয়ে নিন, অথবা তৈরি HTML টেমপ্লেট &mdash; পোর্টফোলিও, ব্যবসা, দোকান, ব্লগসহ আরও অনেক &mdash; থেকে শুরু করে অ্যাপ বানান।">Package a project into a clean ZIP, or start from ready HTML templates &mdash; portfolio, business, shop, blog and more &mdash; and forge an app from them.</p>
       </div>
     </div>
   </section>
 
   <section id="how">
     <div class="sec-head">
-      <div class="sec-eyebrow">XD://WORKFLOW</div>
-      <h2>How it works</h2>
-      <p class="sec-sub">Three steps from project files to an app on your home screen.</p>
+      <div class="sec-eyebrow" data-en="XD://WORKFLOW" data-bn="XD://কাজের ধাপ">XD://WORKFLOW</div>
+      <h2 data-en="How it works" data-bn="কীভাবে কাজ করে">How it works</h2>
+      <p class="sec-sub" data-en="Three steps from project files to an app on your home screen." data-bn="প্রজেক্ট ফাইল থেকে হোম স্ক্রিনের অ্যাপ পর্যন্ত মাত্র তিনটি ধাপ।">Three steps from project files to an app on your home screen.</p>
     </div>
     <div class="steps">
       <div class="step">
         <div class="step-num">1</div>
-        <h3>Bring your project</h3>
-        <p>Import an AI Studio ZIP, a single HTML file, a website URL or a native Android project. XD AI Studio detects the type automatically.</p>
+        <h3 data-en="Bring your project" data-bn="আপনার প্রজেক্ট আনুন">Bring your project</h3>
+        <p data-en="Import an AI Studio ZIP, a single HTML file, a website URL or a native Android project. XD AI Studio detects the type automatically." data-bn="AI Studio ZIP, একটি HTML ফাইল, ওয়েবসাইট URL অথবা নেটিভ অ্যান্ড্রয়েড প্রজেক্ট ইমপোর্ট করুন। XD AI Studio নিজে নিজেই ধরন বুঝে নেয়।">Import an AI Studio ZIP, a single HTML file, a website URL or a native Android project. XD AI Studio detects the type automatically.</p>
       </div>
       <div class="step">
         <div class="step-num">2</div>
-        <h3>Make it yours</h3>
-        <p>Set the app name, package, icon, version and options like AdMob or deep links. The readiness checklist shows when everything is set.</p>
+        <h3 data-en="Make it yours" data-bn="নিজের মতো সাজান">Make it yours</h3>
+        <p data-en="Set the app name, package, icon, version and options like AdMob or deep links. The readiness checklist shows when everything is set." data-bn="অ্যাপের নাম, প্যাকেজ, আইকন, ভার্সন আর AdMob বা ডিপ লিংকের মতো অপশন ঠিক করুন। সব তৈরি হলে রেডিনেস চেকলিস্ট তা জানিয়ে দেয়।">Set the app name, package, icon, version and options like AdMob or deep links. The readiness checklist shows when everything is set.</p>
       </div>
       <div class="step">
         <div class="step-num">3</div>
-        <h3>Build &amp; install</h3>
-        <p>Build instantly on-device, or compile natively in the cloud or on your server. Download the signed APK/AAB and install or publish it.</p>
+        <h3 data-en="Build &amp; install" data-bn="বিল্ড ও ইনস্টল">Build &amp; install</h3>
+        <p data-en="Build instantly on-device, or compile natively in the cloud or on your server. Download the signed APK/AAB and install or publish it." data-bn="ফোনেই তাৎক্ষণিক বিল্ড করুন, অথবা ক্লাউডে কিংবা নিজের সার্ভারে নেটিভ কম্পাইল করুন। সাইন করা APK/AAB ডাউনলোড করে ইনস্টল বা প্রকাশ করুন।">Build instantly on-device, or compile natively in the cloud or on your server. Download the signed APK/AAB and install or publish it.</p>
       </div>
     </div>
   </section>
 
   <section id="ai">
     <div class="sec-head">
-      <div class="sec-eyebrow">XD://AI-ENGINE</div>
-      <h2>Free AI that fixes your builds</h2>
-      <p class="sec-sub">Bring your own free API key from any of these providers. If a build breaks, the AI diagnoses it, patches the code and rebuilds.</p>
+      <div class="sec-eyebrow" data-en="XD://AI-ENGINE" data-bn="XD://AI-ইঞ্জিন">XD://AI-ENGINE</div>
+      <h2 data-en="Free AI that fixes your builds" data-bn="ফ্রি AI, যা আপনার বিল্ড ঠিক করে">Free AI that fixes your builds</h2>
+      <p class="sec-sub" data-en="Bring your own free API key from any of these providers. If a build breaks, the AI diagnoses it, patches the code and rebuilds." data-bn="এই প্রোভাইডারগুলোর যেকোনো একটি থেকে নিজের ফ্রি API কী আনুন। বিল্ড ভেঙে গেলে AI সমস্যা খুঁজে বের করে, কোড ঠিক করে আবার বিল্ড করে।">Bring your own free API key from any of these providers. If a build breaks, the AI diagnoses it, patches the code and rebuilds.</p>
     </div>
     <div class="providers">
       <div class="provider">
-        <span class="free">FREE KEY</span>
+        <span class="free" data-en="FREE KEY" data-bn="ফ্রি কী">FREE KEY</span>
         <h3>Gemini</h3>
-        <p>Google AI Studio&rsquo;s free tier &mdash; strong all-round diagnosis and patching for Android build errors.</p>
+        <p data-en="Google AI Studio&rsquo;s free tier &mdash; strong all-round diagnosis and patching for Android build errors." data-bn="Google AI Studio-র ফ্রি টিয়ার &mdash; অ্যান্ড্রয়েড বিল্ড এররের জন্য শক্তিশালী সর্বাঙ্গীণ নির্ণয় ও সংশোধন।">Google AI Studio&rsquo;s free tier &mdash; strong all-round diagnosis and patching for Android build errors.</p>
       </div>
       <div class="provider">
-        <span class="free">FREE KEY</span>
+        <span class="free" data-en="FREE KEY" data-bn="ফ্রি কী">FREE KEY</span>
         <h3>Groq</h3>
-        <p>Very fast open-model inference on a generous free plan &mdash; quick fixes with no card required.</p>
+        <p data-en="Very fast open-model inference on a generous free plan &mdash; quick fixes with no card required." data-bn="উদার ফ্রি প্ল্যানে খুব দ্রুত ওপেন-মডেল ইনফারেন্স &mdash; কার্ড ছাড়াই দ্রুত সংশোধন।">Very fast open-model inference on a generous free plan &mdash; quick fixes with no card required.</p>
       </div>
       <div class="provider">
-        <span class="free">FREE KEY</span>
+        <span class="free" data-en="FREE KEY" data-bn="ফ্রি কী">FREE KEY</span>
         <h3>OpenRouter</h3>
-        <p>Free coding models through one key &mdash; a solid alternative when you want a second opinion.</p>
+        <p data-en="Free coding models through one key &mdash; a solid alternative when you want a second opinion." data-bn="একটি কী দিয়েই ফ্রি কোডিং মডেল &mdash; দ্বিতীয় মতামত চাইলে নির্ভরযোগ্য বিকল্প।">Free coding models through one key &mdash; a solid alternative when you want a second opinion.</p>
       </div>
     </div>
-    <p class="ai-note">Switch providers in one tap inside the app. <b>Your keys stay on your device</b> &mdash; they are never uploaded anywhere except to the provider you chose.</p>
+    <p class="ai-note" data-en="Switch providers in one tap inside the app. <b>Your keys stay on your device</b> &mdash; they are never uploaded anywhere except to the provider you chose." data-bn="অ্যাপের ভেতরেই এক ট্যাপে প্রোভাইডার বদলান। <b>আপনার কী আপনার ডিভাইসেই থাকে</b> &mdash; বেছে নেওয়া প্রোভাইডার ছাড়া কোথাও আপলোড হয় না।">Switch providers in one tap inside the app. <b>Your keys stay on your device</b> &mdash; they are never uploaded anywhere except to the provider you chose.</p>
   </section>
 
   <div class="band">
-    <h2>Ready to forge your first app?</h2>
-    <p>Download the latest signed release and turn your next project into an installable Android app today.</p>
+    <h2 data-en="Ready to forge your first app?" data-bn="প্রথম অ্যাপ বানাতে তৈরি তো?">Ready to forge your first app?</h2>
+    <p data-en="Download the latest signed release and turn your next project into an installable Android app today." data-bn="সর্বশেষ সাইন করা রিলিজ ডাউনলোড করুন আর আজই আপনার পরের প্রজেক্টকে ইনস্টলযোগ্য অ্যান্ড্রয়েড অ্যাপে রূপ দিন।">Download the latest signed release and turn your next project into an installable Android app today.</p>
     <a class="btn btn-primary" href="https://github.com/XD4RK-W4RR10R/GAISZip2Apk/releases/latest">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5M4 20h16"/></svg>
-      Download XD AI Studio
+      <span data-en="Download XD AI Studio" data-bn="XD AI Studio ডাউনলোড করুন">Download XD AI Studio</span>
     </a>
   </div>
 
   <footer>
-    <p><span class="author">XD AI Studio</span> by <span class="author">XD Jibon Mahmud</span> (XD4RK-W4RR10R)</p>
-    <p style="margin-top:6px"><a href="https://github.com/XD4RK-W4RR10R/GAISZip2Apk">GitHub repository</a> &middot; <a href="https://github.com/XD4RK-W4RR10R/GAISZip2Apk/releases/latest">Latest release</a></p>
-    <p class="license">Proprietary software &mdash; all rights reserved. The source is visible for reference; reuse, copying or redistribution is restricted. See the <a href="https://github.com/XD4RK-W4RR10R/GAISZip2Apk/blob/main/LICENSE">LICENSE</a> in the repository for the full terms.</p>
+    <p><span class="author">XD AI Studio</span> <span data-en="by" data-bn="তৈরি করেছেন">by</span> <span class="author">XD Jibon Mahmud</span> (XD4RK-W4RR10R)</p>
+    <p style="margin-top:6px"><a href="https://github.com/XD4RK-W4RR10R/GAISZip2Apk" data-en="GitHub repository" data-bn="GitHub রিপোজিটরি">GitHub repository</a> &middot; <a href="https://github.com/XD4RK-W4RR10R/GAISZip2Apk/releases/latest" data-en="Latest release" data-bn="সর্বশেষ রিলিজ">Latest release</a></p>
+    <p class="license" data-en="Proprietary software &mdash; all rights reserved. The source is visible for reference; reuse, copying or redistribution is restricted. See the <a href='https://github.com/XD4RK-W4RR10R/GAISZip2Apk/blob/main/LICENSE'>LICENSE</a> in the repository for the full terms." data-bn="মালিকানাধীন সফটওয়্যার &mdash; সর্বস্বত্ব সংরক্ষিত। সোর্স শুধু দেখার জন্য উন্মুক্ত; পুনঃব্যবহার, কপি বা পুনর্বিতরণ সীমাবদ্ধ। সম্পূর্ণ শর্তের জন্য রিপোজিটরির <a href='https://github.com/XD4RK-W4RR10R/GAISZip2Apk/blob/main/LICENSE'>LICENSE</a> দেখুন।">Proprietary software &mdash; all rights reserved. The source is visible for reference; reuse, copying or redistribution is restricted. See the <a href="https://github.com/XD4RK-W4RR10R/GAISZip2Apk/blob/main/LICENSE">LICENSE</a> in the repository for the full terms.</p>
   </footer>
 
 </div>
+<script>
+(function(){
+  var TITLES = {
+    en: "XD AI Studio \u2014 ZIP / HTML / URL to Signed Native APK & AAB",
+    bn: "XD AI Studio \u2014 ZIP / HTML / URL থেকে সাইন করা নেটিভ APK ও AAB"
+  };
+  function setLang(lang){
+    if(lang !== "bn") lang = "en";
+    document.documentElement.lang = lang;
+    document.title = TITLES[lang];
+    document.querySelectorAll("[data-en]").forEach(function(el){
+      var v = el.getAttribute("data-" + lang);
+      if(v !== null) el.innerHTML = v;
+    });
+    document.querySelectorAll("[data-lang-btn]").forEach(function(btn){
+      btn.classList.toggle("active", btn.getAttribute("data-lang-btn") === lang);
+      btn.setAttribute("aria-pressed", btn.getAttribute("data-lang-btn") === lang ? "true" : "false");
+    });
+    try { localStorage.setItem("xd-lang", lang); } catch(e){}
+  }
+  document.querySelectorAll("[data-lang-btn]").forEach(function(btn){
+    btn.addEventListener("click", function(){ setLang(btn.getAttribute("data-lang-btn")); });
+  });
+  var saved = null;
+  try { saved = localStorage.getItem("xd-lang"); } catch(e){}
+  setLang(saved === "bn" ? "bn" : "en");
+})();
+</script>
 </body>
 </html>

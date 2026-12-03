@@ -86,6 +86,7 @@ import com.example.ui.components.ForgeSectionCard
 import com.example.ui.theme.ForgeEmerald
 import com.example.ui.theme.ForgeEmeraldContainer
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.appStrings
 import com.example.ui.viewmodel.ApkForgeViewModel
 import kotlinx.coroutines.launch
 import okhttp3.Request
@@ -104,6 +105,7 @@ fun GitHubScreen(
     viewModel: ApkForgeViewModel,
     modifier: Modifier = Modifier
 ) {
+    val s = appStrings()
     val context = LocalContext.current
     val savedServerUrl by viewModel.customBuildServerUrl.collectAsStateWithLifecycle()
     val savedServerKey by viewModel.customBuildServerKey.collectAsStateWithLifecycle()
@@ -148,7 +150,7 @@ fun GitHubScreen(
         // Connection status summary + copy setup links
         item {
             ForgeSectionCard(
-                title = "Connection Status",
+                title = s.connectionStatus,
                 subtitle = "Token, builder repo and last cloud build at a glance"
             ) {
                 val activeRepoInfo = repos.firstOrNull { it.fullName.equals(activeRepo, ignoreCase = true) }
@@ -190,7 +192,7 @@ fun GitHubScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(10.dp))
-                Text("Copy setup links", style = MaterialTheme.typography.titleSmall)
+                Text(s.copySetupLinks, style = MaterialTheme.typography.titleSmall)
                 Spacer(modifier = Modifier.height(6.dp))
                 listOf(
                     "GitHub token" to "https://github.com/settings/tokens/new?scopes=repo,workflow&description=XDAIStudio",
@@ -217,7 +219,7 @@ fun GitHubScreen(
         // Local Phone Account & Persistence Card
         item {
             ForgeSectionCard(
-                title = "Phone Account & Local Data",
+                title = s.phoneAccount,
                 subtitle = "Stored safely on your device while XD AI Studio stays installed"
             ) {
                 Surface(
@@ -298,7 +300,7 @@ fun GitHubScreen(
                 ) {
                     Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Save Account on Phone")
+                    Text(s.saveAccountOnPhone)
                 }
             }
         }
@@ -306,7 +308,7 @@ fun GitHubScreen(
         // Custom Linux Build Server Card (No GitHub Needed)
         item {
             ForgeSectionCard(
-                title = "Remote Linux Build Server (No GitHub)",
+                title = s.remoteServer,
                 subtitle = "Optional — connect your own Docker/Ubuntu Android SDK 36.1 compiler API"
             ) {
                 OutlinedTextField(
@@ -354,7 +356,7 @@ fun GitHubScreen(
                     ) {
                         Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Save URL")
+                        Text(s.saveUrl)
                     }
                     OutlinedButton(
                         onClick = { viewModel.testCustomBuildServer(serverUrlInput, serverKeyInput) },
@@ -365,7 +367,7 @@ fun GitHubScreen(
                     ) {
                         Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Test")
+                        Text(s.test)
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
@@ -385,7 +387,7 @@ fun GitHubScreen(
         // GitHub Cloud Account Card
         item {
             ForgeSectionCard(
-                title = "GitHub Cloud Connection",
+                title = s.githubCloudConnection,
                 subtitle = "Optional — authenticate with a Personal Access Token (repo + workflow scopes)"
             ) {
                 if (user != null) {
@@ -476,7 +478,7 @@ fun GitHubScreen(
                             } else {
                                 Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Connect")
+                                Text(s.connect)
                             }
                         }
 
@@ -493,7 +495,7 @@ fun GitHubScreen(
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Get Token")
+                            Text(s.getToken)
                         }
                     }
 
@@ -511,8 +513,8 @@ fun GitHubScreen(
         // AI Engine Card (Gemini) + 3-step setup checklist
         item {
             ForgeSectionCard(
-                title = "AI Engine",
-                subtitle = "Powers AI build-error diagnosis and auto-fix"
+                title = s.aiEngine,
+                subtitle = s.aiEngineSubtitle
             ) {
                 // Setup checklist
                 SetupChecklistRow(
@@ -657,7 +659,7 @@ fun GitHubScreen(
                             },
                             modifier = Modifier.testTag("clear_ai_key_button")
                         ) {
-                            Text("Remove")
+                            Text(s.remove)
                         }
                     }
                 }
@@ -722,7 +724,7 @@ fun GitHubScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Save key")
+                        Text(s.saveKey)
                     }
                     OutlinedButton(
                         onClick = {
@@ -754,7 +756,7 @@ fun GitHubScreen(
                             )
                         }
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Test key")
+                        Text(s.testKey)
                     }
                 }
 
@@ -778,7 +780,7 @@ fun GitHubScreen(
         if (user != null) {
             item {
                 ForgeSectionCard(
-                    title = "Builder Repositories",
+                    title = s.builderRepositories,
                     subtitle = "Select an existing repo or create a dedicated XD AI Studio repo",
                     trailing = {
                         Row {
@@ -911,18 +913,19 @@ private fun CreateRepoDialog(
     onDismiss: () -> Unit,
     onCreate: (String, Boolean) -> Unit
 ) {
+    val s = appStrings()
     var repoName by remember { mutableStateOf("xdai-my-app") }
     var isPrivate by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Create GitHub Repository") },
+        title = { Text(s.createGithubRepo) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = repoName,
                     onValueChange = { repoName = it },
-                    label = { Text("Repository Name") },
+                    label = { Text(s.repositoryName) },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -933,7 +936,7 @@ private fun CreateRepoDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Private Repository", style = MaterialTheme.typography.bodyMedium)
+                    Text(s.privateRepository, style = MaterialTheme.typography.bodyMedium)
                     Switch(
                         checked = isPrivate,
                         onCheckedChange = { isPrivate = it },
@@ -947,12 +950,12 @@ private fun CreateRepoDialog(
                 onClick = { if (repoName.isNotBlank()) onCreate(repoName, isPrivate) },
                 modifier = Modifier.testTag("confirm_create_repo_button")
             ) {
-                Text("Create")
+                Text(s.create)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text(s.cancel)
             }
         }
     )

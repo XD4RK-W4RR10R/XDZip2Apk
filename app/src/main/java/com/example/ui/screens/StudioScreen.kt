@@ -109,6 +109,7 @@ import com.example.ui.theme.ForgeEmerald
 import com.example.ui.theme.ForgeEmeraldContainer
 import com.example.ui.theme.ForgeIndigo
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.appStrings
 import com.example.ui.viewmodel.ApkForgeViewModel
 import java.io.File
 import java.net.URL
@@ -131,6 +132,7 @@ fun StudioScreen(
     onNavigateToGitHub: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val s = appStrings()
     val context = LocalContext.current
     val isNativeProject = config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNativeAndroid
     val isConnectingGitHub by viewModel.isConnectingGitHub.collectAsStateWithLifecycle()
@@ -283,7 +285,7 @@ fun StudioScreen(
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
-                                    text = "INSTANT + CLOUD APK ENGINE",
+                                    text = s.heroEyebrow,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = ForgeEmerald
                                 )
@@ -347,7 +349,7 @@ fun StudioScreen(
             val doneCount = checks.count { it.second }
             val percent = doneCount * 100 / checks.size
             ForgeSectionCard(
-                title = "Build Readiness — $percent%",
+                title = "${s.buildReadiness} — $percent%",
                 subtitle = if (percent == 100) "Everything is set. Ready to build." else "Complete the missing items for a clean build"
             ) {
                 LinearProgressIndicator(
@@ -381,7 +383,7 @@ fun StudioScreen(
                 val recent = savedProjects.sortedByDescending { it.updatedAt }.take(5)
                 if (recent.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(12.dp))
-                    Text("Recent projects — tap to load", style = MaterialTheme.typography.titleSmall)
+                    Text(s.recentProjects, style = MaterialTheme.typography.titleSmall)
                     Spacer(modifier = Modifier.height(6.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         recent.forEach { project ->
@@ -400,8 +402,8 @@ fun StudioScreen(
         // 1. Source Mode Section
         item {
             ForgeSectionCard(
-                title = "1. App Source",
-                subtitle = "Choose how your Android APK loads content"
+                title = s.appSource,
+                subtitle = s.appSourceSubtitle
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -466,7 +468,7 @@ fun StudioScreen(
                                 fetchedIconFile = null
                                 viewModel.updateConfig { it.copy(websiteUrl = v) }
                             },
-                            label = { Text("Target Website URL") },
+                            label = { Text(s.targetWebsiteUrl) },
                             placeholder = { Text("https://yourdomain.com") },
                             singleLine = true,
                             isError = urlError != null,
@@ -541,7 +543,7 @@ fun StudioScreen(
                                 )
                             }
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Fetch site info")
+                            Text(s.fetchSiteInfo)
                         }
                         if (siteInfoMessage.isNotBlank()) {
                             Spacer(modifier = Modifier.height(6.dp))
@@ -584,7 +586,7 @@ fun StudioScreen(
                                     },
                                     modifier = Modifier.testTag("use_site_icon_button")
                                 ) {
-                                    Text("Use icon")
+                                    Text(s.useIcon)
                                 }
                             }
                         }
@@ -598,7 +600,7 @@ fun StudioScreen(
                         ) {
                             Icon(Icons.Rounded.UploadFile, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Import .html File")
+                            Text(s.importHtml)
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                         OutlinedButton(
@@ -609,7 +611,7 @@ fun StudioScreen(
                         ) {
                             Icon(Icons.Rounded.AutoAwesome, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Use a Template")
+                            Text(s.useTemplate)
                         }
                         Spacer(modifier = Modifier.height(10.dp))
                         OutlinedTextField(
@@ -691,7 +693,7 @@ fun StudioScreen(
                                 ) {
                                     Icon(Icons.Rounded.FolderZip, contentDescription = null)
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Choose Project ZIP")
+                                    Text(s.chooseProjectZip)
                                 }
                             }
                         }
@@ -711,7 +713,7 @@ fun StudioScreen(
                     ) {
                         Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Live Preview")
+                        Text(s.livePreview)
                     }
                     OutlinedButton(
                         onClick = { viewModel.saveCurrentProject() },
@@ -721,7 +723,7 @@ fun StudioScreen(
                     ) {
                         Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Save Draft")
+                        Text(s.saveDraft)
                     }
                 }
             }
@@ -777,7 +779,7 @@ fun StudioScreen(
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
-                                    text = "Icon",
+                                    text = s.icon,
                                     style = MaterialTheme.typography.labelSmall
                                 )
                             }
@@ -788,7 +790,7 @@ fun StudioScreen(
                         OutlinedTextField(
                             value = config.appName,
                             onValueChange = { v -> viewModel.updateConfig { it.copy(appName = v) } },
-                            label = { Text("App Name") },
+                            label = { Text(s.appName) },
                             singleLine = true,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -809,14 +811,14 @@ fun StudioScreen(
                                     onClick = { showIconGenerator = true },
                                     modifier = Modifier.testTag("generate_app_icon_button")
                                 ) {
-                                    Text("Generate Icon", style = MaterialTheme.typography.labelSmall)
+                                    Text(s.generateIcon, style = MaterialTheme.typography.labelSmall)
                                 }
                                 if (config.iconUriString.isNotBlank()) {
                                     TextButton(
                                         onClick = { viewModel.setAppIconUri(null) },
                                         modifier = Modifier.testTag("reset_app_icon_button")
                                     ) {
-                                        Text("Reset", style = MaterialTheme.typography.labelSmall)
+                                        Text(s.reset, style = MaterialTheme.typography.labelSmall)
                                     }
                                 }
                             }
@@ -829,7 +831,7 @@ fun StudioScreen(
                 OutlinedTextField(
                     value = config.packageName,
                     onValueChange = { v -> viewModel.updateConfig { it.copy(packageName = v) } },
-                    label = { Text("Package Name (Application ID)") },
+                    label = { Text(s.packageName) },
                     placeholder = { Text("com.example.myapp") },
                     singleLine = true,
                     isError = packageNameError != null,
@@ -850,7 +852,7 @@ fun StudioScreen(
                     OutlinedTextField(
                         value = config.versionName,
                         onValueChange = { v -> viewModel.updateConfig { it.copy(versionName = v) } },
-                        label = { Text("Version Name") },
+                        label = { Text(s.versionName) },
                         singleLine = true,
                         modifier = Modifier
                             .weight(1f)
@@ -862,7 +864,7 @@ fun StudioScreen(
                             val parsed = v.filter { it.isDigit() }.toIntOrNull() ?: 1
                             viewModel.updateConfig { it.copy(versionCode = parsed.coerceAtLeast(1)) }
                         },
-                        label = { Text("Version Code") },
+                        label = { Text(s.versionCode) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier
@@ -893,7 +895,7 @@ fun StudioScreen(
 
                 if (!isNativeProject) {
                     Spacer(modifier = Modifier.height(14.dp))
-                    Text("Screen Orientation", style = MaterialTheme.typography.titleSmall)
+                    Text(s.screenOrientation, style = MaterialTheme.typography.titleSmall)
                     Spacer(modifier = Modifier.height(6.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -910,7 +912,7 @@ fun StudioScreen(
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
-                    Text("Brand Accent Color", style = MaterialTheme.typography.titleSmall)
+                    Text(s.brandAccentColor, style = MaterialTheme.typography.titleSmall)
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         accentSwatches.forEach { hex ->
@@ -935,7 +937,7 @@ fun StudioScreen(
                     HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
 
                     ExpandableHeaderRow(
-                        title = "Splash Screen & Offline Fallback",
+                        title = s.splashOffline,
                         expanded = showSplashSettings,
                         onClick = { showSplashSettings = !showSplashSettings },
                         tag = "toggle_splash_section"
@@ -1100,7 +1102,7 @@ fun StudioScreen(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Auto-Detected Permissions", style = MaterialTheme.typography.titleSmall)
+                    Text(s.autoDetectedPermissions, style = MaterialTheme.typography.titleSmall)
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(

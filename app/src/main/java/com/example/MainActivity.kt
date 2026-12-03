@@ -49,11 +49,15 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -83,7 +87,11 @@ import com.example.ui.screens.BuildsScreen
 import com.example.ui.screens.GitHubScreen
 import com.example.ui.screens.ReleasesScreen
 import com.example.ui.screens.StudioScreen
+import com.example.ui.theme.AppLanguage
+import com.example.ui.theme.AppLanguageStore
 import com.example.ui.theme.ApkForgeTheme
+import com.example.ui.theme.LocalAppLanguage
+import com.example.ui.theme.appStrings
 import com.example.ui.viewmodel.ApkForgeViewModel
 import java.io.File
 
@@ -135,6 +143,8 @@ fun ApkForgeApp(
     viewModel: ApkForgeViewModel = viewModel()
 ) {
     val context = LocalContext.current
+    val languageStore = remember { AppLanguageStore(context) }
+    var appLanguage by remember { mutableStateOf(languageStore.getLanguage()) }
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: ForgeRoutes.STUDIO
@@ -189,10 +199,20 @@ fun ApkForgeApp(
         }
     }
 
+    CompositionLocalProvider(LocalAppLanguage provides appLanguage) {
     ForgeBackground {
     BoxWithConstraints(
         modifier = Modifier.fillMaxSize()
     ) {
+        val s = appStrings()
+        val navLabel: (String) -> String = { route ->
+            when (route) {
+                ForgeRoutes.BUILDS -> s.navBuilds
+                ForgeRoutes.RELEASES -> s.navReleases
+                ForgeRoutes.GITHUB -> s.navAccount
+                else -> s.navStudio
+            }
+        }
         val useRail = maxWidth >= 600.dp
 
         Scaffold(
@@ -222,6 +242,20 @@ fun ApkForgeApp(
                         }
                     },
                     actions = {
+                        TextButton(
+                            onClick = {
+                                appLanguage =
+                                    if (appLanguage == AppLanguage.EN) AppLanguage.BN
+                                    else AppLanguage.EN
+                                languageStore.saveLanguage(appLanguage)
+                            },
+                            modifier = Modifier.testTag("language_toggle_button")
+                        ) {
+                            Text(
+                                text = if (appLanguage == AppLanguage.EN) "EN | বাংলা" else "বাংলা | EN",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
                         IconButton(
                             onClick = onToggleTheme,
                             modifier = Modifier.testTag("toggle_theme_button")
@@ -275,7 +309,7 @@ fun ApkForgeApp(
                                         ) {
                                             Icon(
                                                 imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                contentDescription = stringResource(tab.labelRes),
+                                                contentDescription = navLabel(tab.route),
                                                 tint = if (selected) Color(0xFF06231A)
                                                 else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -290,7 +324,7 @@ fun ApkForgeApp(
                                         }
                                     }
                                 },
-                                label = { Text(stringResource(tab.labelRes)) },
+                                label = { Text(navLabel(tab.route)) },
                                 colors = NavigationBarItemDefaults.colors(
                                     selectedIconColor = Color(0xFF06231A),
                                     selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -335,13 +369,13 @@ fun ApkForgeApp(
                                     ) {
                                         Icon(
                                             imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = stringResource(tab.labelRes),
+                                            contentDescription = navLabel(tab.route),
                                             tint = if (selected) Color(0xFF06231A)
                                             else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 },
-                                label = { Text(stringResource(tab.labelRes)) },
+                                label = { Text(navLabel(tab.route)) },
                                 modifier = Modifier.testTag(tab.testTag)
                             )
                         }
@@ -428,6 +462,7 @@ fun ApkForgeApp(
         }
     }
 
+    }
     }
 
     BuildPushProgressDialog(

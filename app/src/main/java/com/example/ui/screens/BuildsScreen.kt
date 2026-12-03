@@ -110,6 +110,7 @@ import com.example.ui.theme.ForgeEmeraldContainer
 import com.example.ui.theme.ForgeIndigo
 import com.example.ui.theme.ForgeIndigoContainer
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.appStrings
 import com.example.ui.viewmodel.ApkForgeViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -149,6 +150,7 @@ fun BuildsScreen(
     onShareBuildApk: (BuildRecordEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val s = appStrings()
     val context = LocalContext.current
     var selectedTab by remember {
         mutableStateOf(
@@ -259,7 +261,7 @@ fun BuildsScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Built Apps (${buildRecords.size})",
+                            text = "${s.builtApps} (${buildRecords.size})",
                             style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -316,7 +318,7 @@ fun BuildsScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    label = { Text("Search builds") },
+                    label = { Text(s.searchBuilds) },
                     placeholder = { Text("App name, package, branch, run #…") },
                     leadingIcon = {
                         Icon(Icons.Rounded.Search, contentDescription = null)
@@ -385,7 +387,7 @@ fun BuildsScreen(
             ) {
                 Icon(Icons.Rounded.Android, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("APK / AAB Inspector")
+                Text(s.apkInspector)
             }
         }
 
@@ -403,7 +405,7 @@ fun BuildsScreen(
                 ) {
                     Icon(Icons.Rounded.FolderZip, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("ZIP Creator", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(s.zipCreator, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 OutlinedButton(
                     onClick = { showPlayListing = true },
@@ -413,7 +415,7 @@ fun BuildsScreen(
                 ) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Play Listing", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(s.playListing, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -422,7 +424,7 @@ fun BuildsScreen(
             if (buildRecords.isEmpty()) {
                 item {
                     EmptyBuildsCard(
-                        title = "No Built Apps Yet",
+                        title = s.noBuiltAppsYet,
                         message = "Generate an Instant APK or push a GitHub Release build from Studio. All your built APKs stay saved right here on your device.",
                         actionLabel = "Go to Studio",
                         onAction = onNavigateToStudio
@@ -431,7 +433,7 @@ fun BuildsScreen(
             } else if (filteredRecords.isEmpty()) {
                 item {
                     EmptyBuildsCard(
-                        title = "No Builds Match",
+                        title = s.noBuildsMatch,
                         message = "No built app matches the current search and status filter.",
                         actionLabel = "Clear Search",
                         onAction = {
@@ -459,7 +461,7 @@ fun BuildsScreen(
         } else {
             item {
                 ForgeSectionCard(
-                    title = "GitHub Actions Pipeline",
+                    title = s.githubActionsPipeline,
                     subtitle = if (activeRepo.isNotBlank()) activeRepo else "No repository selected",
                     trailing = {
                         IconButton(
@@ -689,6 +691,7 @@ private fun BuildRecordCard(
     onViewReleases: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val s = appStrings()
     val hasLocalApkFile = remember(record.localApkPath) {
         record.localApkPath.isNotBlank() && File(record.localApkPath).exists()
     }
@@ -884,7 +887,7 @@ private fun BuildRecordCard(
                     ) {
                         Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Copy Error")
+                        Text(s.copyError)
                     }
                 }
                 OutlinedButton(
@@ -914,7 +917,7 @@ private fun BuildRecordCard(
                 ) {
                     Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Share Summary")
+                    Text(s.shareSummary)
                 }
             }
 
@@ -933,7 +936,7 @@ private fun BuildRecordCard(
                     ) {
                         Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Share APK")
+                        Text(s.shareApk)
                     }
                     OutlinedButton(
                         onClick = onSaveApkAs,
@@ -943,7 +946,7 @@ private fun BuildRecordCard(
                     ) {
                         Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Save As")
+                        Text(s.saveAs)
                     }
                 } else if (record.buildMode == "GITHUB_CLOUD") {
                     Button(
@@ -1010,7 +1013,7 @@ private fun BuildRecordCard(
                     ) {
                         Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Install")
+                        Text(s.install)
                     }
                     OutlinedButton(
                         onClick = { showLivePreview = true },
@@ -1020,7 +1023,7 @@ private fun BuildRecordCard(
                     ) {
                         Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Live Preview")
+                        Text(s.livePreview)
                     }
                 }
             }
@@ -1046,6 +1049,7 @@ private fun WorkflowRunCard(
     onOpenBrowser: () -> Unit,
     onOpenReleases: () -> Unit
 ) {
+    val s = appStrings()
     val isActive = run.status == "in_progress" || run.status == "queued" || run.status == "waiting"
 
     Card(
@@ -1116,14 +1120,14 @@ private fun WorkflowRunCard(
                     ) {
                         Icon(Icons.Rounded.Cancel, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Cancel")
+                        Text(s.cancel)
                     }
                 } else if (run.conclusion == "success") {
                     Button(
                         onClick = onOpenReleases,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Get APK")
+                        Text(s.getApk)
                     }
                 } else {
                     OutlinedButton(
@@ -1132,7 +1136,7 @@ private fun WorkflowRunCard(
                     ) {
                         Icon(Icons.Rounded.Replay, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Re-run")
+                        Text(s.rerun)
                     }
                 }
 
@@ -1151,7 +1155,7 @@ private fun WorkflowRunCard(
                 ) {
                     Icon(Icons.Rounded.Build, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("AI Fix — Diagnose This Failure")
+                    Text(s.aiFixDiagnose)
                 }
             }
         }
@@ -1279,6 +1283,7 @@ private fun AiFixDialog(
     onDiagnosis: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
+    val s = appStrings()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val keyStore = remember { GeminiKeyStore(context) }
@@ -1963,7 +1968,7 @@ private fun AiFixDialog(
                     ) {
                         Icon(Icons.Rounded.Replay, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Re-run")
+                        Text(s.rerun)
                     }
                 }
             }

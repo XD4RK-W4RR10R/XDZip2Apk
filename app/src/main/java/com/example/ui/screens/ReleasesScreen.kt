@@ -63,6 +63,7 @@ import com.example.ui.theme.ForgeEmerald
 import com.example.ui.theme.ForgeEmeraldContainer
 import com.example.ui.theme.ForgeIndigo
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.appStrings
 import com.example.ui.viewmodel.ApkForgeViewModel
 
 @Composable
@@ -76,6 +77,7 @@ fun ReleasesScreen(
     onProjectLoaded: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val s = appStrings()
     val context = LocalContext.current
 
     LazyColumn(
@@ -86,7 +88,7 @@ fun ReleasesScreen(
         // GitHub Releases Lookup
         item {
             ForgeSectionCard(
-                title = "GitHub Releases APK Hub",
+                title = s.releasesHub,
                 subtitle = "Download generated .apk / .aab binaries from any GitHub Release"
             ) {
                 Row(
@@ -97,7 +99,7 @@ fun ReleasesScreen(
                     OutlinedTextField(
                         value = repoQuery,
                         onValueChange = { viewModel.updateReleasesRepoQuery(it) },
-                        label = { Text("GitHub Repository (owner/repo)") },
+                        label = { Text(s.githubRepository) },
                         placeholder = { Text("username/xdai-myapp") },
                         singleLine = true,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFamily),
@@ -150,7 +152,7 @@ fun ReleasesScreen(
             item {
                 Column {
                     Text(
-                        text = "Saved Studio Drafts",
+                        text = s.savedStudioDrafts,
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
@@ -191,7 +193,7 @@ fun ReleasesScreen(
                         )
                         Spacer(modifier = Modifier.height(14.dp))
                         Text(
-                            text = "No Releases Loaded Yet",
+                            text = s.noReleasesLoadedYet,
                             style = MaterialTheme.typography.titleMedium
                         )
                         Spacer(modifier = Modifier.height(4.dp))
@@ -294,6 +296,7 @@ private fun ReleaseCard(
     onOpenBrowser: () -> Unit,
     onShare: () -> Unit
 ) {
+    val s = appStrings()
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -374,7 +377,7 @@ private fun ReleaseCard(
                     onClick = onOpenBrowser,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("View Release on GitHub")
+                    Text(s.viewReleaseOnGithub)
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
