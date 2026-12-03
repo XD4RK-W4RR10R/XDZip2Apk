@@ -6,6 +6,8 @@
 
 No PC. No Android Studio. Build on-device instantly, in the cloud with GitHub Actions, or on your own Linux build server.
 
+**GAISZip2Apk means Google AI Studio Zip to Apk** — a **Zip2Apk (Zip to Apk)** tool that turns a Google AI Studio ZIP project into a signed Android APK or AAB.
+
 ![Kotlin](https://img.shields.io/badge/Kotlin-Android-7F52FF)
 ![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4)
 ![Min SDK](https://img.shields.io/badge/Android-7.0%2B-3DDC84)
@@ -49,14 +51,6 @@ No PC. No Android Studio. Build on-device instantly, in the cloud with GitHub Ac
 - **Secret-safe** — `.env` files and keystores inside your ZIP are never embedded in the APK or pushed to the builder repo.
 - **Deep links + share target** — generated apps can open `myapp://open?url=…` links and receive shared text/links from other apps.
 - **Export** — download the generated Gradle project as a ZIP, or copy the GitHub Actions workflow YAML.
-
-## Screenshots
-
-<p align="center">
-  <img src="public/assets/aistudio/Screenshot_20261125-220934_3c13ba80.png" width="240" />
-  <img src="public/assets/aistudio/Screenshot_20261125-220941_3ae5dd69.png" width="240" />
-  <img src="public/assets/aistudio/Screenshot_20261125-220946_726bc241.png" width="240" />
-</p>
 
 ## Quick start
 
