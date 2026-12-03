@@ -39,6 +39,9 @@ jobs:
           { yes || true; } | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
           "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36.1" "build-tools;36.0.0" "platform-tools"
 
+      - name: Rebuild on-device stub from stub-src
+        run: bash stub-src/build_stub.sh
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
         with:

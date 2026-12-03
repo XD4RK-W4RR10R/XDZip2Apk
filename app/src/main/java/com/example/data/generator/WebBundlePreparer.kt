@@ -32,10 +32,34 @@ data class ImportedZipAnalysis(
     val detectedAppName: String?,
     val detectedPackageName: String? = null,
     val detectedIconUriString: String?,
-    val detectedPermissions: DetectedPermissions
+    val detectedPermissions: DetectedPermissions,
+    val droppedEntryCount: Int = 0
 )
 
 object WebBundlePreparer {
+
+    /** Warning from the most recent ZIP read when cap-dropped entries occurred. */
+    @Volatile
+    var lastZipDroppedWarning: String? = null
+        private set
+
+    private data class ZipReadResult(
+        val entries: Map<String, ByteArray>,
+        val droppedOversize: Int,
+        val droppedOverCap: Int
+    ) {
+        val droppedTotal: Int get() = droppedOversize + droppedOverCap
+        fun warningOrNull(): String? = if (droppedTotal == 0) null else buildString {
+            append("Warning: $droppedTotal ZIP entr")
+            append(if (droppedTotal == 1) "y was" else "ies were")
+            append(" dropped")
+            val parts = mutableListOf<String>()
+            if (droppedOversize > 0) parts += "$droppedOversize over the 15 MB per-file limit"
+            if (droppedOverCap > 0) parts += "$droppedOverCap over the 1000-entry limit"
+            if (parts.isNotEmpty()) append(" (${parts.joinToString(", ")})")
+            append(". The built app may be missing those files.")
+        }
+    }
 
     private val TEXT_EXTENSIONS = setOf(
         "html", "htm", "js", "mjs", "cjs", "jsx", "ts", "tsx", "css", "json", "webmanifest", "svg", "md", "txt"
@@ -130,7 +154,8 @@ object WebBundlePreparer {
         displayName: String
     ): ImportedZipAnalysis {
         val cachedUri = copyUriToWorkspaceFile(context, uri, "zips", displayName.ifBlank { "project.zip" }) ?: uri
-        val entries = readNormalizedZipEntries(context, cachedUri.toString())
+        val zipRead = readNormalizedZipEntries(context, cachedUri.toString())
+        val entries = zipRead.entries
 
         val nativeKind = nativeProjectKind(entries.keys, packageJsonTextOf(entries))
         val isNativeAndroid = nativeKind != null
@@ -170,7 +195,7 @@ object WebBundlePreparer {
 
         return ImportedZipAnalysis(
             cachedZipUriString = cachedUri.toString(),
-            summaryNote = note,
+            summaryNote = listOfNotNull(note, zipRead.warningOrNull()).joinToString(" — "),
             entryCount = entries.size,
             isNodeProject = isNode,
             isNativeAndroid = isNativeAndroid,
@@ -178,7 +203,8 @@ object WebBundlePreparer {
             detectedAppName = detectedName,
             detectedPackageName = detectedPkg,
             detectedIconUriString = detectedIconUri,
-            detectedPermissions = detectedPerms
+            detectedPermissions = detectedPerms,
+            droppedEntryCount = zipRead.droppedTotal
         )
     }
 
@@ -208,7 +234,7 @@ object WebBundlePreparer {
             return linkedMapOf("index.html" to AppBuildConfig.DEFAULT_HTML_TEMPLATE.toByteArray(Charsets.UTF_8))
         }
 
-        val normalized = readNormalizedZipEntries(context, config.zipFileUriString)
+        val normalized = readNormalizedZipEntries(context, config.zipFileUriString).entries
         if (normalized.isEmpty()) {
             return linkedMapOf("index.html" to AppBuildConfig.DEFAULT_HTML_TEMPLATE.toByteArray(Charsets.UTF_8))
         }
@@ -399,8 +425,10 @@ object WebBundlePreparer {
         return runtimeMap
     }
 
-    private fun readNormalizedZipEntries(context: Context, uriString: String): Map<String, ByteArray> {
+    private fun readNormalizedZipEntries(context: Context, uriString: String): ZipReadResult {
         val raw = linkedMapOf<String, ByteArray>()
+        var droppedOversize = 0
+        var droppedOverCap = 0
         runCatching {
             val uri = Uri.parse(uriString)
             val stream = if (uri.scheme == "file" && uri.path != null) {
@@ -411,7 +439,13 @@ object WebBundlePreparer {
             stream?.use { input ->
                 ZipInputStream(input).use { zis ->
                     var entry: ZipEntry? = zis.nextEntry
-                    while (entry != null && raw.size < 1000) {
+                    while (entry != null) {
+                        if (raw.size >= 1000) {
+                            if (!entry.isDirectory) droppedOverCap++
+                            zis.closeEntry()
+                            entry = zis.nextEntry
+                            continue
+                        }
                         val name = entry.name.replace('\\', '/').trimStart('/')
                         if (!entry.isDirectory &&
                             name.isNotBlank() &&
@@ -426,6 +460,8 @@ object WebBundlePreparer {
                             val bytes = zis.readBytes()
                             if (bytes.size <= 15 * 1024 * 1024) {
                                 raw[name] = bytes
+                            } else {
+                                droppedOversize++
                             }
                         }
                         zis.closeEntry()
@@ -434,7 +470,9 @@ object WebBundlePreparer {
                 }
             }
         }
-        if (raw.isEmpty()) return emptyMap()
+        val result0 = ZipReadResult(raw, droppedOversize, droppedOverCap)
+        lastZipDroppedWarning = result0.warningOrNull()
+        if (raw.isEmpty()) return ZipReadResult(emptyMap(), droppedOversize, droppedOverCap)
 
         // Strip common single top-level wrapper directory if all entries share it
         val firstSegments = raw.keys.mapNotNull { path ->
@@ -448,13 +486,13 @@ object WebBundlePreparer {
             ""
         }
 
-        if (wrapperPrefix.isEmpty()) return raw
+        if (wrapperPrefix.isEmpty()) return result0
         val stripped = linkedMapOf<String, ByteArray>()
         raw.forEach { (k, v) ->
             val rel = k.removePrefix(wrapperPrefix)
             if (rel.isNotBlank()) stripped[rel] = v
         }
-        return stripped
+        return ZipReadResult(stripped, droppedOversize, droppedOverCap)
     }
 
     private fun detectAndroidPackageName(entries: Map<String, ByteArray>): String? {

@@ -158,6 +158,21 @@ fun AppetizePreviewDialog(
                             .padding(horizontal = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "OPTIONAL: This token is only for live preview. " +
+                                    "Every other feature of the app works without it.",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+
                         Text(
                             text = "Run this APK in a real cloud Android emulator, " +
                                 "right here in the app — no install needed. " +
@@ -169,11 +184,35 @@ fun AppetizePreviewDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(
+                                            Intent.ACTION_VIEW,
+                                            Uri.parse("https://appetize.io")
+                                        )
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("get_appetize_token_link")
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Get free token")
+                        }
+
                         if (editingToken) {
                             OutlinedTextField(
                                 value = tokenInput,
                                 onValueChange = { tokenInput = it },
-                                label = { Text("appetize.io API token") },
+                                label = { Text("appetize.io API token (optional)") },
                                 singleLine = true,
                                 visualTransformation = if (showToken) {
                                     VisualTransformation.None

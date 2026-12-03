@@ -68,6 +68,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -108,6 +109,14 @@ import com.example.ui.theme.ForgeIndigo
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.viewmodel.ApkForgeViewModel
 import java.io.File
+import java.net.URL
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -140,6 +149,10 @@ fun StudioScreen(
     var showSigningSettings by remember { mutableStateOf(false) }
     var showMonetization by remember { mutableStateOf(false) }
     var showTemplatePicker by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var isFetchingSiteInfo by remember { mutableStateOf(false) }
+    var siteInfoMessage by remember { mutableStateOf("") }
+    var fetchedIconFile by remember { mutableStateOf<File?>(null) }
     var showIconGenerator by remember { mutableStateOf(false) }
 
     val iconPickerLauncher = rememberLauncherForActivityResult(
@@ -368,17 +381,136 @@ fun StudioScreen(
 
                 when (config.sourceType) {
                     SourceType.WEB_URL -> {
+                        val urlError = validateWebsiteUrl(config.websiteUrl)
                         OutlinedTextField(
                             value = config.websiteUrl,
-                            onValueChange = { v -> viewModel.updateConfig { it.copy(websiteUrl = v) } },
+                            onValueChange = { v ->
+                                siteInfoMessage = ""
+                                fetchedIconFile = null
+                                viewModel.updateConfig { it.copy(websiteUrl = v) }
+                            },
                             label = { Text("Target Website URL") },
                             placeholder = { Text("https://yourdomain.com") },
                             singleLine = true,
+                            isError = urlError != null,
+                            supportingText = {
+                                if (urlError != null) {
+                                    Text(urlError)
+                                }
+                            },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("website_url_input")
                         )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                isFetchingSiteInfo = true
+                                siteInfoMessage = "Fetching site info..."
+                                fetchedIconFile = null
+                                scope.launch {
+                                    val info = fetchSiteInfo(context, config.websiteUrl)
+                                    isFetchingSiteInfo = false
+                                    if (info == null) {
+                                        siteInfoMessage =
+                                            "Could not fetch site info. Check the URL " +
+                                                "and your internet connection — you can " +
+                                                "still build with the URL as-is."
+                                    } else {
+                                        val currentName = config.appName.trim()
+                                        val nameApplied = info.title.isNotBlank() &&
+                                            (currentName.isBlank() ||
+                                                currentName == "My Web App")
+                                        if (nameApplied) {
+                                            viewModel.updateConfig {
+                                                it.copy(appName = info.title.take(50))
+                                            }
+                                        }
+                                        fetchedIconFile = info.iconFile
+                                        siteInfoMessage = buildString {
+                                            append("Site found")
+                                            if (info.title.isNotBlank()) {
+                                                append(": ${info.title}")
+                                            }
+                                            append(".")
+                                            if (nameApplied) {
+                                                append(" App name filled in.")
+                                            } else if (info.title.isNotBlank()) {
+                                                append(" Your app name was kept.")
+                                            }
+                                            if (info.iconFile != null) {
+                                                append(" Site icon found below.")
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = urlError == null && !isFetchingSiteInfo,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("fetch_site_info_button")
+                        ) {
+                            if (isFetchingSiteInfo) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Rounded.Language,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Fetch site info")
+                        }
+                        if (siteInfoMessage.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = siteInfoMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("site_info_message")
+                            )
+                        }
+                        val iconFile = fetchedIconFile
+                        if (iconFile != null) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                AsyncImage(
+                                    model = iconFile,
+                                    contentDescription = "Website icon",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            MaterialTheme.colorScheme.surfaceVariant
+                                        )
+                                )
+                                Text(
+                                    text = "Use this site icon as the app icon?",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Button(
+                                    onClick = {
+                                        viewModel.setAppIconUri(Uri.fromFile(iconFile))
+                                        siteInfoMessage =
+                                            "Site icon set as the app icon."
+                                        fetchedIconFile = null
+                                    },
+                                    modifier = Modifier.testTag("use_site_icon_button")
+                                ) {
+                                    Text("Use icon")
+                                }
+                            }
+                        }
                     }
                     SourceType.HTML_CODE -> {
                         OutlinedButton(
@@ -1750,4 +1882,199 @@ private fun EngineSwitchRow(
             modifier = Modifier.testTag(tag)
         )
     }
+}
+
+
+/** Returns an inline error message for an invalid website URL, or null if OK. */
+private fun validateWebsiteUrl(raw: String): String? {
+    val url = raw.trim()
+    if (url.isBlank()) return "Enter your website URL, e.g. https://yourdomain.com"
+    if (url.any { it.isWhitespace() }) return "URL cannot contain spaces."
+    val parsed = runCatching { URL(url) }.getOrNull()
+        ?: return "Invalid URL. Start with https:// — e.g. https://yourdomain.com"
+    if (parsed.protocol != "http" && parsed.protocol != "https") {
+        return "URL must start with http:// or https://"
+    }
+    val host = parsed.host.orEmpty()
+    if (host.isBlank()) return "Invalid URL — no website address found."
+    if (host != "localhost" && !host.contains('.')) {
+        return "Invalid website address — e.g. https://yourdomain.com"
+    }
+    if (host.startsWith(".") || host.endsWith(".") || host.contains("..")) {
+        return "Invalid website address."
+    }
+    return null
+}
+
+private data class SiteInfo(val title: String, val iconFile: File?)
+
+/**
+ * Downloads the page (size-capped) and extracts its <title> plus a usable
+ * favicon / apple-touch-icon / PWA manifest icon. Returns null on any
+ * network/parse failure so the UI can fail gracefully offline.
+ */
+private suspend fun fetchSiteInfo(
+    context: android.content.Context,
+    rawUrl: String
+): SiteInfo? = withContext(Dispatchers.IO) {
+    runCatching {
+        val pageUrl = rawUrl.trim()
+        val client = OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+
+        fun getText(url: String, maxBytes: Int): Pair<String, String>? {
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", "Mozilla/5.0 (Android) XD-AI-Studio")
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return null
+                val body = response.body ?: return null
+                val bytes = body.byteStream().use { input ->
+                    val buffer = ByteArray(maxBytes)
+                    var total = 0
+                    while (total < maxBytes) {
+                        val read = input.read(buffer, total, maxBytes - total)
+                        if (read < 0) break
+                        total += read
+                    }
+                    buffer.copyOf(total)
+                }
+                val finalUrl = response.request.url.toString()
+                return finalUrl to bytes.toString(Charsets.UTF_8)
+            }
+        }
+
+        val (finalUrl, html) = getText(pageUrl, 512 * 1024) ?: return@runCatching null
+        val base = URL(finalUrl)
+
+        val title = Regex(
+            "(?is)<title[^>]*>(.*?)</title>"
+        ).find(html)?.groupValues?.get(1)
+            ?.replace(Regex("<[^>]+>"), " ")
+            ?.let { decodeHtmlEntities(it) }
+            ?.replace(Regex("\\s+"), " ")
+            ?.trim()
+            .orEmpty()
+
+        // Candidate icon URLs, best first: apple-touch-icon, PNG favicons,
+        // PWA manifest icons, then /favicon.ico as a last resort.
+        val iconCandidates = mutableListOf<String>()
+        val linkTags = Regex("(?is)<link\\b[^>]*>").findAll(html).map { it.value }
+        var manifestUrl: String? = null
+        for (tag in linkTags) {
+            val rel = Regex("(?i)rel\\s*=\\s*[\"']([^\"']*)[\"']")
+                .find(tag)?.groupValues?.get(1)?.lowercase().orEmpty()
+            val href = Regex("(?i)href\\s*=\\s*[\"']([^\"']*)[\"']")
+                .find(tag)?.groupValues?.get(1)?.trim().orEmpty()
+            if (href.isBlank()) continue
+            val resolved = runCatching { URL(base, href).toString() }.getOrNull()
+                ?: continue
+            when {
+                rel.contains("apple-touch-icon") -> iconCandidates.add(0, resolved)
+                rel.contains("manifest") -> manifestUrl = resolved
+                rel.contains("icon") -> {
+                    if (resolved.lowercase().endsWith(".png")) {
+                        iconCandidates.add(resolved)
+                    }
+                }
+            }
+        }
+        if (manifestUrl != null) {
+            val manifestJson = getText(manifestUrl, 128 * 1024)?.second
+            if (manifestJson != null) {
+                runCatching {
+                    val icons = JSONObject(manifestJson).optJSONArray("icons")
+                    var bestSrc: String? = null
+                    var bestSize = 0
+                    if (icons != null) {
+                        for (i in 0 until icons.length()) {
+                            val icon = icons.optJSONObject(i) ?: continue
+                            val src = icon.optString("src").trim()
+                            if (src.isBlank()) continue
+                            val type = icon.optString("type").lowercase()
+                            if (type.isNotBlank() && !type.contains("png")) continue
+                            val size = icon.optString("sizes")
+                                .substringBefore('x').trim().toIntOrNull() ?: 0
+                            if (size >= bestSize) {
+                                bestSize = size
+                                bestSrc = src
+                            }
+                        }
+                    }
+                    if (bestSrc != null) {
+                        runCatching { URL(URL(manifestUrl), bestSrc).toString() }
+                            .getOrNull()?.let { iconCandidates.add(0, it) }
+                    }
+                }
+            }
+        }
+        iconCandidates.add(URL(base, "/favicon.ico").toString())
+
+        var iconFile: File? = null
+        for (candidate in iconCandidates.distinct()) {
+            val downloaded = runCatching {
+                val request = Request.Builder()
+                    .url(candidate)
+                    .header("User-Agent", "Mozilla/5.0 (Android) XD-AI-Studio")
+                    .build()
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@use null
+                    val body = response.body ?: return@use null
+                    if (body.contentLength() > 2 * 1024 * 1024) return@use null
+                    val bytes = body.bytes()
+                    if (bytes.isEmpty() || bytes.size > 2 * 1024 * 1024) {
+                        return@use null
+                    }
+                    // Only offer icons Android can actually decode (PNG/JPEG/WebP).
+                    val options = android.graphics.BitmapFactory.Options().apply {
+                        inJustDecodeBounds = true
+                    }
+                    android.graphics.BitmapFactory.decodeByteArray(
+                        bytes, 0, bytes.size, options
+                    )
+                    if (options.outWidth <= 0 || options.outHeight <= 0) {
+                        return@use null
+                    }
+                    val dir = File(context.filesDir, "workspace/site-icons")
+                    dir.mkdirs()
+                    val file = File(
+                        dir,
+                        "site_icon_${System.currentTimeMillis()}.png"
+                    )
+                    file.writeBytes(bytes)
+                    file
+                }
+            }.getOrNull()
+            if (downloaded != null) {
+                iconFile = downloaded
+                break
+            }
+        }
+
+        SiteInfo(title = title, iconFile = iconFile)
+    }.getOrNull()
+}
+
+private fun decodeHtmlEntities(text: String): String {
+    var result = text
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&nbsp;", " ")
+    result = Regex("&#(\\d+);").replace(result) { match ->
+        val code = match.groupValues[1].toIntOrNull()
+        if (code != null && code in 32..0x10FFFF) {
+            String(Character.toChars(code))
+        } else {
+            match.value
+        }
+    }
+    return result
 }

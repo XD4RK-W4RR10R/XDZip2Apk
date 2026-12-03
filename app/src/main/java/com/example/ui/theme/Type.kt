@@ -34,7 +34,7 @@ val ApkForgeTypography = Typography(
         fontWeight = FontWeight.Bold,
         fontSize = 32.sp,
         lineHeight = 38.sp,
-        letterSpacing = (-0.5).sp
+        letterSpacing = (-0.8).sp
     ),
     headlineMedium = TextStyle(
         fontFamily = SpaceGroteskFamily,
@@ -71,13 +71,13 @@ val ApkForgeTypography = Typography(
         fontFamily = PlusJakartaSansFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
-        lineHeight = 22.sp
+        lineHeight = 23.sp
     ),
     bodyMedium = TextStyle(
         fontFamily = PlusJakartaSansFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
-        lineHeight = 19.sp
+        fontSize = 13.5.sp,
+        lineHeight = 20.sp
     ),
     bodySmall = TextStyle(
         fontFamily = PlusJakartaSansFamily,
@@ -99,10 +99,13 @@ val ApkForgeTypography = Typography(
         lineHeight = 16.sp,
         letterSpacing = 0.4.sp
     ),
+    // Technical labels (package names, versions, paths) always read as
+    // workshop stencil: monospace, tracked out, uppercase-friendly.
     labelSmall = TextStyle(
         fontFamily = JetBrainsMonoFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
-        lineHeight = 14.sp
+        lineHeight = 15.sp,
+        letterSpacing = 0.6.sp
     )
 )

@@ -240,15 +240,7 @@ object AndroidProjectGenerator {
                     ).toByteArray(Charsets.UTF_8)
                 )
                 files += syncNativeProjectConfig(rawNativeEntries, config)
-                if (config.signingMode == SigningMode.CUSTOM_KEYSTORE && config.keystoreUriString.isNotBlank()) {
-                    loadRawUriBytes(context, config.keystoreUriString)?.let { ksBytes ->
-                        files += GeneratedFile(
-                            path = "app/release-keystore.jks",
-                            bytes = ksBytes,
-                            isBinary = true
-                        )
-                    }
-                }
+                // Custom keystore is NOT committed: workflow decodes it from GitHub secrets.
                 return files
             }
         }
@@ -307,16 +299,7 @@ object AndroidProjectGenerator {
             bytes = "# ProGuard rules for ${config.appName.replace(Regex("\\s+"), " ")}\n".toByteArray(Charsets.UTF_8)
         )
 
-        // 4. Custom Keystore if uploaded
-        if (config.signingMode == SigningMode.CUSTOM_KEYSTORE && config.keystoreUriString.isNotBlank()) {
-            loadRawUriBytes(context, config.keystoreUriString)?.let { ksBytes ->
-                files += GeneratedFile(
-                    path = "app/release-keystore.jks",
-                    bytes = ksBytes,
-                    isBinary = true
-                )
-            }
-        }
+        // 4. Custom keystore is NOT committed: workflow decodes it from GitHub secrets.
 
         // Decode the icon first so the manifest reference always matches the emitted file.
         val iconPngBytes = loadScaledIconPng(context, config.iconUriString)
@@ -460,8 +443,6 @@ object AndroidProjectGenerator {
         } else {
             rawAlias
         }
-        val storePass = config.keystoreStorePass.replace("\r", "").replace("\n", "").ifBlank { "android" }
-        val keyPass = config.keystoreKeyPass.replace("\r", "").replace("\n", "").ifBlank { "android" }
         val gradleVersion = detectedGradleVersion ?: if (isNativeZip) "9.3.1" else "8.10.2"
 
         val gradleTasks = when (config.buildTarget) {
@@ -559,52 +540,57 @@ object AndroidProjectGenerator {
             """.trimEnd()
         } else ""
 
+        // Signing secrets are NEVER embedded in this YAML and the uploaded
+        // .jks is never committed. CUSTOM_KEYSTORE and GITHUB_SECRETS both
+        // decode the keystore from GitHub Actions secrets; AUTO_KEYSTORE
+        // generates an ephemeral keystore with a random per-run password.
         val signingStep = when (config.signingMode) {
-            SigningMode.GITHUB_SECRETS -> """
+            SigningMode.GITHUB_SECRETS, SigningMode.CUSTOM_KEYSTORE -> """
                   - name: Decode Signing Keystore from GitHub Secrets
                     env:
                       KEYSTORE_BASE64: ${'$'}{{ secrets.KEYSTORE_BASE64 }}
+                      KEYSTORE_PASSWORD: ${'$'}{{ secrets.KEYSTORE_PASSWORD }}
+                      KEY_ALIAS_SECRET: ${'$'}{{ secrets.KEY_ALIAS }}
+                      KEY_PASSWORD: ${'$'}{{ secrets.KEY_PASSWORD }}
                     run: |
                       mkdir -p app
-                      if [ -z "${'$'}KEYSTORE_BASE64" ]; then
-                        echo "::error::KEYSTORE_BASE64 secret is missing. Add KEYSTORE_BASE64 (base64-encoded .jks) in repository Settings > Secrets and variables > Actions, or switch signing mode to Auto Keystore."
+                      missing=""
+                      [ -z "${'$'}KEYSTORE_BASE64" ] && missing="${'$'}missing KEYSTORE_BASE64"
+                      [ -z "${'$'}KEYSTORE_PASSWORD" ] && missing="${'$'}missing KEYSTORE_PASSWORD"
+                      [ -z "${'$'}KEY_PASSWORD" ] && missing="${'$'}missing KEY_PASSWORD"
+                      if [ -n "${'$'}missing" ]; then
+                        echo "::error::Missing signing secret(s):${'$'}missing"
+                        echo "Add them in repository Settings > Secrets and variables > Actions:"
+                        echo "  KEYSTORE_BASE64   = base64-encoded .jks file"
+                        echo "  KEYSTORE_PASSWORD = keystore (store) password"
+                        echo "  KEY_ALIAS         = key alias inside the keystore"
+                        echo "  KEY_PASSWORD      = key password"
+                        echo "Add the secrets above, or switch signing mode to Auto Keystore."
                         exit 1
                       fi
                       printf '%s' "${'$'}KEYSTORE_BASE64" | base64 -d > app/release-keystore.jks
                       cp app/release-keystore.jks my-upload-key.jks
-            ${if (nativeExtraKeystoreInit.isNotEmpty()) "\n$nativeExtraKeystoreInit" else ""}
-            """.trimEnd()
-            SigningMode.CUSTOM_KEYSTORE -> """
-                  - name: Verify Custom Release Keystore
-                    run: |
-                      mkdir -p app
-                      if [ -f app/release-keystore.jks ] && [ ! -f my-upload-key.jks ]; then
-                        cp app/release-keystore.jks my-upload-key.jks
-                      elif [ ! -f app/release-keystore.jks ]; then
-                        echo "Custom keystore not found, generating fallback keystore"
-                        keytool -genkeypair -v \
-                          -keystore app/release-keystore.jks \
-                          -alias "${'$'}KS_ALIAS" \
-                          -keyalg RSA -keysize 2048 -validity 10000 \
-                          -storepass "${'$'}KS_STORE_PASS" \
-                          -keypass "${'$'}KS_KEY_PASS" \
-                          -dname "CN=XDAIStudio, OU=Mobile, O=XDAIStudio, L=Cloud, ST=Cloud, C=US"
-                      fi
+                      echo "KEY_ALIAS=${'$'}{KEY_ALIAS_SECRET:-${'$'}KS_ALIAS}" >> "${'$'}GITHUB_ENV"
             ${if (nativeExtraKeystoreInit.isNotEmpty()) "\n$nativeExtraKeystoreInit" else ""}
             """.trimEnd()
             SigningMode.AUTO_KEYSTORE -> """
-                  - name: Prepare Release Keystore
+                  - name: Generate Ephemeral Release Keystore
                     run: |
                       mkdir -p app
-                      if [ ! -f app/release-keystore.jks ]; then
-                        keytool -genkeypair -v \
-                          -keystore app/release-keystore.jks \
-                          -alias "${'$'}KS_ALIAS" \
-                          -keyalg RSA -keysize 2048 -validity 10000 \
-                          -storepass "${'$'}KS_STORE_PASS" \
-                          -keypass "${'$'}KS_KEY_PASS" \
-                          -dname "CN=XDAIStudio, OU=Mobile, O=XDAIStudio, L=Cloud, ST=Cloud, C=US"
-                      fi
+                      echo "::warning::Auto Keystore: a new ephemeral signing key is generated for this run only. Updates signed with a different key will not install over this build. Use Custom Keystore / GitHub Secrets for a stable Play Store identity."
+                      AUTO_PASS="${'$'}(openssl rand -hex 24)"
+                      echo "::add-mask::${'$'}AUTO_PASS"
+                      keytool -genkeypair -v \
+                        -keystore app/release-keystore.jks \
+                        -alias "${'$'}KS_ALIAS" \
+                        -keyalg RSA -keysize 2048 -validity 10000 \
+                        -storepass "${'$'}AUTO_PASS" \
+                        -keypass "${'$'}AUTO_PASS" \
+                        -dname "CN=XDAIStudio, OU=Mobile, O=XDAIStudio, L=Cloud, ST=Cloud, C=US"
+                      cp app/release-keystore.jks my-upload-key.jks
+                      echo "KEYSTORE_PASSWORD=${'$'}AUTO_PASS" >> "${'$'}GITHUB_ENV"
+                      echo "KEY_PASSWORD=${'$'}AUTO_PASS" >> "${'$'}GITHUB_ENV"
+                      echo "KEY_ALIAS=${'$'}KS_ALIAS" >> "${'$'}GITHUB_ENV"
             ${if (nativeExtraKeystoreInit.isNotEmpty()) "\n$nativeExtraKeystoreInit" else ""}
             """.trimEnd()
         }
@@ -615,9 +601,9 @@ object AndroidProjectGenerator {
                       cd "$buildDir"
                       chmod +x ./gradlew 2>/dev/null || true
                       KS_PATH="${'$'}GITHUB_WORKSPACE/app/release-keystore.jks"
-                      KS_PASS="${'$'}{KEYSTORE_PASSWORD:-${'$'}KS_STORE_PASS}"
+                      KS_PASS="${'$'}{KEYSTORE_PASSWORD:-${'$'}KEYSTORE_PASSWORD}"
                       KS_ALIAS_VALUE="${'$'}{KEY_ALIAS:-${'$'}KS_ALIAS}"
-                      K_PASS="${'$'}{KEY_PASSWORD:-${'$'}KS_KEY_PASS}"
+                      K_PASS="${'$'}{KEY_PASSWORD:-${'$'}KEY_PASSWORD}"
                       if [ -f ./gradlew ]; then
                         ./gradlew $gradleTasks --no-daemon --no-parallel --max-workers=2 --no-configuration-cache \
                           -Dkotlin.compiler.execution.strategy=in-process -Pksp.incremental=false \
@@ -639,30 +625,27 @@ object AndroidProjectGenerator {
         } else {
             """
                     run: |
-                      export KEYSTORE_PASSWORD="${'$'}{KEYSTORE_PASSWORD:-${'$'}KS_STORE_PASS}"
+                      export KEYSTORE_PASSWORD="${'$'}{KEYSTORE_PASSWORD:-${'$'}KEYSTORE_PASSWORD}"
                       export KEY_ALIAS="${'$'}{KEY_ALIAS:-${'$'}KS_ALIAS}"
-                      export KEY_PASSWORD="${'$'}{KEY_PASSWORD:-${'$'}KS_KEY_PASS}"
+                      export KEY_PASSWORD="${'$'}{KEY_PASSWORD:-${'$'}KEY_PASSWORD}"
                       gradle $gradleTasks --no-daemon --no-parallel --max-workers=2 --no-configuration-cache
             """.trimEnd()
         }
 
-        val gradleEnvBlock = if (config.signingMode == SigningMode.GITHUB_SECRETS) {
+        val gradleEnvBlock = if (config.signingMode == SigningMode.AUTO_KEYSTORE) {
+            // Passwords come from $GITHUB_ENV (ephemeral, generated above).
             """
                     env:
                       JAVA_TOOL_OPTIONS: "-Djava.awt.headless=true"
                       KEYSTORE_PATH: ${'$'}{{ github.workspace }}/app/release-keystore.jks
-                      KEYSTORE_PASSWORD: ${'$'}{{ secrets.KEYSTORE_PASSWORD }}
-                      KEY_ALIAS: ${'$'}{{ secrets.KEY_ALIAS }}
-                      KEY_PASSWORD: ${'$'}{{ secrets.KEY_PASSWORD }}
             """.trimEnd()
         } else {
             """
                     env:
                       JAVA_TOOL_OPTIONS: "-Djava.awt.headless=true"
                       KEYSTORE_PATH: ${'$'}{{ github.workspace }}/app/release-keystore.jks
-                      KEYSTORE_PASSWORD: '${sanitizeYamlSingleQuoted(storePass)}'
-                      KEY_ALIAS: '${sanitizeYamlSingleQuoted(alias)}'
-                      KEY_PASSWORD: '${sanitizeYamlSingleQuoted(keyPass)}'
+                      KEYSTORE_PASSWORD: ${'$'}{{ secrets.KEYSTORE_PASSWORD }}
+                      KEY_PASSWORD: ${'$'}{{ secrets.KEY_PASSWORD }}
             """.trimEnd()
         }
 
@@ -686,7 +669,7 @@ object AndroidProjectGenerator {
                         [ -f "${'$'}apk" ] || continue
                         if [ -n "${'$'}APKSIGNER" ] && [ -f app/release-keystore.jks ]; then
                           signed="${'$'}{apk/-unsigned/-signed}"
-                          "${'$'}APKSIGNER" sign --ks app/release-keystore.jks --ks-key-alias "${'$'}KS_ALIAS" --ks-pass "pass:${'$'}KS_STORE_PASS" --key-pass "pass:${'$'}KS_KEY_PASS" --out "${'$'}signed" "${'$'}apk" && rm -f "${'$'}apk"
+                          "${'$'}APKSIGNER" sign --ks app/release-keystore.jks --ks-key-alias "${'$'}{KEY_ALIAS:-${'$'}KS_ALIAS}" --ks-pass "pass:${'$'}KEYSTORE_PASSWORD" --key-pass "pass:${'$'}KEY_PASSWORD" --out "${'$'}signed" "${'$'}apk" && rm -f "${'$'}apk"
                         fi
                       done
                       if ! compgen -G "release-dist/*.apk" > /dev/null; then
@@ -721,8 +704,6 @@ object AndroidProjectGenerator {
                 runs-on: ubuntu-latest
                 env:
                   KS_ALIAS: '${sanitizeYamlSingleQuoted(alias)}'
-                  KS_STORE_PASS: '${sanitizeYamlSingleQuoted(storePass)}'
-                  KS_KEY_PASS: '${sanitizeYamlSingleQuoted(keyPass)}'
                 steps:
                   - name: Checkout Source
                     uses: actions/checkout@v5
@@ -849,12 +830,6 @@ object AndroidProjectGenerator {
         val alias = escapeKotlinString(
             config.keystoreAlias.replace("\r", "").replace("\n", "").trim().ifBlank { "apkforge" }
         )
-        val storePass = escapeKotlinString(
-            config.keystoreStorePass.replace("\r", "").replace("\n", "").ifBlank { "android" }
-        )
-        val keyPass = escapeKotlinString(
-            config.keystoreKeyPass.replace("\r", "").replace("\n", "").ifBlank { "android" }
-        )
 
         return """
         plugins {
@@ -879,9 +854,9 @@ object AndroidProjectGenerator {
                     val ks = file("release-keystore.jks")
                     if (ks.exists()) {
                         storeFile = ks
-                        storePassword = System.getenv("KEYSTORE_PASSWORD") ?: "$storePass"
+                        storePassword = System.getenv("KEYSTORE_PASSWORD")
                         keyAlias = System.getenv("KEY_ALIAS") ?: "$alias"
-                        keyPassword = System.getenv("KEY_PASSWORD") ?: "$keyPass"
+                        keyPassword = System.getenv("KEY_PASSWORD")
                     }
                 }
             }

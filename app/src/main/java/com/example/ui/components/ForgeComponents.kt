@@ -48,6 +48,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -81,6 +82,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -100,12 +103,74 @@ import com.example.ui.theme.ForgeCoralContainer
 import com.example.ui.theme.ForgeEmerald
 import com.example.ui.theme.ForgeEmeraldContainer
 import com.example.ui.theme.ForgeIndigo
+import com.example.ui.theme.ForgeGradientEnd
+import com.example.ui.theme.ForgeGradientMid
+import com.example.ui.theme.ForgeGradientStart
 import com.example.ui.theme.ForgeIndigoContainer
 import com.example.ui.theme.JetBrainsMonoFamily
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.net.URLDecoder
+
+/** Signature emerald-to-amber gradient used across the forge identity. */
+val ForgeGradientBrush: Brush
+    get() = Brush.linearGradient(
+        colors = listOf(ForgeGradientStart, ForgeGradientMid, ForgeGradientEnd)
+    )
+
+/** Small bolt chip: the launcher-icon motif repeated as a section marker. */
+@Composable
+fun ForgeBoltMark(modifier: Modifier = Modifier, size: androidx.compose.ui.unit.Dp = 28.dp) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(9.dp))
+            .background(ForgeGradientBrush),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Bolt,
+            contentDescription = null,
+            tint = Color(0xFF0A1F16),
+            modifier = Modifier.size(size * 0.62f)
+        )
+    }
+}
+
+/** Gradient primary action button (emerald tile into amber spark). */
+@Composable
+fun ForgePrimaryButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(18.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = Color.Transparent,
+            contentColor = Color(0xFF06231A),
+            disabledContainerColor = Color.Transparent,
+            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+        ),
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(
+                if (enabled) ForgeGradientBrush
+                else Brush.linearGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.surfaceVariant,
+                        MaterialTheme.colorScheme.surfaceVariant
+                    )
+                )
+            )
+    ) {
+        content()
+    }
+}
 
 @Composable
 fun ForgeSectionCard(
@@ -115,43 +180,55 @@ fun ForgeSectionCard(
     trailing: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
+    val scheme = MaterialTheme.colorScheme
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        shape = RoundedCornerShape(26.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.22f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            if (title != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        if (!subtitle.isNullOrBlank()) {
-                            Spacer(modifier = Modifier.height(2.dp))
+        Box(
+            modifier = Modifier.background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        scheme.surface.copy(alpha = 0.96f),
+                        scheme.surfaceVariant.copy(alpha = 0.72f)
+                    )
+                )
+            )
+        ) {
+            Column(modifier = Modifier.padding(18.dp)) {
+                if (title != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        ForgeBoltMark()
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = title,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = scheme.onSurface
                             )
+                            if (!subtitle.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (trailing != null) {
+                            trailing()
                         }
                     }
-                    if (trailing != null) {
-                        trailing()
-                    }
+                    Spacer(modifier = Modifier.height(14.dp))
                 }
-                Spacer(modifier = Modifier.height(14.dp))
+                content()
             }
-            content()
         }
     }
 }
@@ -256,9 +333,9 @@ fun WebPreviewDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(12.dp),
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(
@@ -615,9 +692,9 @@ fun WorkflowYamlDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
         ) {
             Column(modifier = Modifier.padding(18.dp)) {
                 Row(
@@ -687,9 +764,9 @@ fun BuildPushProgressDialog(
 
     Dialog(onDismissRequest = { if (!progress.isRunning) onDismiss() }) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
         ) {
             Column(modifier = Modifier.padding(20.dp)) {
                 Row(
@@ -858,9 +935,9 @@ fun InstantApkResultDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
         ) {
             Column(modifier = Modifier.padding(20.dp)) {
                 Row(

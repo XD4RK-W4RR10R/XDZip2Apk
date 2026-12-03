@@ -1,8 +1,33 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-BT="$ANDROID_SDK_ROOT/build-tools/36.0.0"
-PLATFORM="$ANDROID_SDK_ROOT/platforms/android-36/android.jar"
+# Run from the repository root regardless of the caller's directory.
+cd "$(dirname "$0")/.."
+
+SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+if [ -z "$SDK_DIR" ] || [ ! -d "$SDK_DIR" ]; then
+  echo "error: ANDROID_SDK_ROOT / ANDROID_HOME is not set to an Android SDK directory" >&2
+  exit 1
+fi
+
+# Latest installed build-tools (e.g. 36.0.0), not a hardcoded version.
+BT="$(ls -d "$SDK_DIR"/build-tools/*/ 2>/dev/null | sort -V | tail -n 1)"
+BT="${BT%/}"
+if [ -z "$BT" ] || [ ! -x "$BT/aapt2" ] || [ ! -x "$BT/d8" ]; then
+  echo "error: no usable build-tools (aapt2 + d8) found under $SDK_DIR/build-tools" >&2
+  exit 1
+fi
+
+# Highest installed platform android.jar (e.g. android-36, android-36.1).
+PLATFORM="$(ls -d "$SDK_DIR"/platforms/android-*/ 2>/dev/null | sort -V | tail -n 1)"
+PLATFORM="${PLATFORM%/}/android.jar"
+if [ ! -f "$PLATFORM" ]; then
+  echo "error: no platform android.jar found under $SDK_DIR/platforms" >&2
+  exit 1
+fi
+
+echo "Stub build: build-tools=$BT platform=$PLATFORM"
+
 WORK="/tmp/apkforge_stub_build"
 rm -rf "$WORK"
 mkdir -p "$WORK/classes" "$WORK/res/mipmap-xxxhdpi" "$WORK/dex"

@@ -37,13 +37,18 @@ private val DarkColorScheme = darkColorScheme(
     onSurface = TextPrimaryDark,
     surfaceVariant = SlateSurfaceVariant,
     onSurfaceVariant = TextSecondaryDark,
-    surfaceContainerLowest = Color(0xFF070B14),
-    surfaceContainerLow = Color(0xFF0D1526),
+    surfaceContainerLowest = Color(0xFF04070F),
+    surfaceContainerLow = Color(0xFF0A1220),
     surfaceContainer = SlateSurface,
     surfaceContainerHigh = SlateElevated,
-    surfaceContainerHighest = Color(0xFF2C3A55),
+    surfaceContainerHighest = Color(0xFF263757),
     outline = SlateOutline,
-    outlineVariant = Color(0xFF1E293B)
+    outlineVariant = ForgeGlassBorder,
+    surfaceTint = ForgeEmerald,
+    scrim = Color(0xFF02040A),
+    inverseSurface = Color(0xFFE6EDF7),
+    inverseOnSurface = Color(0xFF101A2A),
+    inversePrimary = ForgeEmeraldDark
 )
 
 private val LightColorScheme = lightColorScheme(
@@ -55,7 +60,7 @@ private val LightColorScheme = lightColorScheme(
     onSecondary = Color.White,
     secondaryContainer = ForgeIndigoLightContainer,
     onSecondaryContainer = Color(0xFF1E1B4B),
-    tertiary = Color(0xFFD97706),
+    tertiary = Color(0xFFB45309),
     onTertiary = Color.White,
     tertiaryContainer = Color(0xFFFEF3C7),
     onTertiaryContainer = Color(0xFF78350F),
@@ -70,15 +75,23 @@ private val LightColorScheme = lightColorScheme(
     surfaceVariant = LightSurfaceVariant,
     onSurfaceVariant = TextSecondaryLight,
     outline = LightOutline,
-    outlineVariant = Color(0xFFE2E8F0)
+    outlineVariant = Color(0xFFDDD6BF),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFFBF8EF),
+    surfaceContainer = LightSurface,
+    surfaceContainerHigh = Color(0xFFF1ECDC),
+    surfaceContainerHighest = Color(0xFFE9E2CC),
+    surfaceTint = ForgeEmeraldLight,
+    scrim = Color(0xFF101A2A)
 )
 
+// Chunky, hand-finished radii: tiles and panels, not stock Material cards.
 val ApkForgeShapes = Shapes(
-    extraSmall = RoundedCornerShape(10.dp),
-    small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(32.dp)
+    extraSmall = RoundedCornerShape(12.dp),
+    small = RoundedCornerShape(16.dp),
+    medium = RoundedCornerShape(22.dp),
+    large = RoundedCornerShape(28.dp),
+    extraLarge = RoundedCornerShape(36.dp)
 )
 
 @Composable

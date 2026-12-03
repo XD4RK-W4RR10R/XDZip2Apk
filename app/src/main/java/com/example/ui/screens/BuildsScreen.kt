@@ -61,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -77,15 +78,19 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.local.AppDatabase
 import com.example.data.local.BuildRecordEntity
 import com.example.data.local.GeminiKeyStore
+import com.example.data.local.SettingsDataStore
 import com.example.data.model.AppBuildConfig
 import com.example.data.model.WorkflowJob
 import com.example.data.model.WorkflowRun
 import com.example.data.remote.GeminiBuildDoctor
 import com.example.data.remote.GitHubClientProvider
+import com.example.data.repository.ApkForgeRepository
 import com.example.ui.components.AppetizePreviewDialog
 import com.example.ui.components.BuildStatusPill
 import com.example.ui.components.ForgeSectionCard
@@ -154,6 +159,8 @@ fun BuildsScreen(
     var showApkTools by remember { mutableStateOf(false) }
     var showZipCreator by remember { mutableStateOf(false) }
     var showPlayListing by remember { mutableStateOf(false) }
+    // AI source-patch attempts per failed run, capped in the dialog.
+    val aiPatchAttempts = remember { mutableStateMapOf<Long, Int>() }
     val githubToken by viewModel.githubToken.collectAsState()
     val currentConfig by viewModel.config.collectAsState()
 
@@ -474,6 +481,10 @@ fun BuildsScreen(
                 ).show()
                 aiFixRun = null
             },
+            patchAttempts = aiPatchAttempts[run.id] ?: 0,
+            onPatchAttempt = {
+                aiPatchAttempts[run.id] = (aiPatchAttempts[run.id] ?: 0) + 1
+            },
             onDismiss = { aiFixRun = null }
         )
     }
@@ -725,16 +736,57 @@ private fun BuildRecordCard(
             }
 
             if (hasLocalApkFile) {
+                val installContext = LocalContext.current
                 Spacer(modifier = Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = { showLivePreview = true },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("live_preview_build_${record.id}")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Live Preview (cloud emulator)")
+                    Button(
+                        onClick = {
+                            runCatching {
+                                val apkFile = File(record.localApkPath)
+                                val apkUri = FileProvider.getUriForFile(
+                                    installContext,
+                                    "${installContext.packageName}.fileprovider",
+                                    apkFile
+                                )
+                                val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(
+                                        apkUri,
+                                        "application/vnd.android.package-archive"
+                                    )
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                installContext.startActivity(installIntent)
+                            }.onFailure { error ->
+                                Toast.makeText(
+                                    installContext,
+                                    "Could not open installer: " +
+                                        (error.localizedMessage ?: "unknown error"),
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("install_build_${record.id}")
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Install")
+                    }
+                    OutlinedButton(
+                        onClick = { showLivePreview = true },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("live_preview_build_${record.id}")
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Live Preview")
+                    }
                 }
             }
         }
@@ -970,11 +1022,22 @@ private fun AiFixDialog(
     config: AppBuildConfig,
     onRerun: () -> Unit,
     onApplyAutoFix: (GeminiBuildDoctor.AutoFixAction) -> Unit,
+    patchAttempts: Int,
+    onPatchAttempt: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val keyStore = remember { GeminiKeyStore(context) }
+    val repository = remember {
+        val db = AppDatabase.getInstance(context)
+        ApkForgeRepository(
+            context = context.applicationContext,
+            projectDao = db.projectDao(),
+            buildRecordDao = db.buildRecordDao(),
+            settingsStore = SettingsDataStore(context.applicationContext)
+        )
+    }
 
     var geminiKey by remember { mutableStateOf(keyStore.getGeminiApiKey()) }
     var buildLog by remember { mutableStateOf("") }
@@ -984,6 +1047,11 @@ private fun AiFixDialog(
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var isLoadingLog by remember { mutableStateOf(true) }
     var isAskingGemini by remember { mutableStateOf(false) }
+    var isPatching by remember { mutableStateOf(false) }
+    var pendingPatches by remember {
+        mutableStateOf<List<GeminiBuildDoctor.SourcePatch>>(emptyList())
+    }
+    var patchStatus by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(run.id) {
         isLoadingLog = true
@@ -1222,6 +1290,213 @@ private fun AiFixDialog(
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.padding(10.dp)
                                 )
+                            }
+                          }
+                        }
+                    }
+
+                    item {
+                      Column {
+                        Text(
+                            text = "AI source auto-fix",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = ForgeIndigo,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Gemini reads the error and the implicated files, " +
+                                "proposes corrected files, and — only after you confirm — " +
+                                "pushes them to $activeRepo, which triggers a new build. " +
+                                "Attempt ${patchAttempts.coerceAtMost(GeminiBuildDoctor.MAX_PATCH_ATTEMPTS)}" +
+                                "/${GeminiBuildDoctor.MAX_PATCH_ATTEMPTS} for this run.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = {
+                                keyStore.saveGeminiApiKey(geminiKey)
+                                isPatching = true
+                                patchStatus = null
+                                pendingPatches = emptyList()
+                                scope.launch {
+                                    val paths = GeminiBuildDoctor
+                                        .extractImplicatedPaths(buildLog)
+                                    if (paths.isEmpty()) {
+                                        patchStatus = "No source file could be identified " +
+                                            "from this log, so there is nothing safe to patch. " +
+                                            "Use Ask Gemini for a diagnosis instead."
+                                        isPatching = false
+                                        return@launch
+                                    }
+                                    val files = linkedMapOf<String, String>()
+                                    for (path in paths) {
+                                        if (files.size >= GeminiBuildDoctor.MAX_PATCH_FILES) break
+                                        repository.fetchRepoTextFile(
+                                            githubToken, activeRepo, path
+                                        ).onSuccess { content -> files[path] = content }
+                                    }
+                                    if (files.isEmpty()) {
+                                        patchStatus = "The implicated files could not be " +
+                                            "fetched from $activeRepo (missing or too large), " +
+                                            "so no patch was requested."
+                                        isPatching = false
+                                        return@launch
+                                    }
+                                    onPatchAttempt()
+                                    GeminiBuildDoctor.requestSourcePatches(
+                                        apiKey = geminiKey,
+                                        log = buildLog,
+                                        files = files,
+                                        context = "Repository $activeRepo, workflow " +
+                                            "${run.name ?: "GitHub Actions"}, run " +
+                                            "#${run.runNumber}, branch " +
+                                            "${run.headBranch ?: "main"}."
+                                    ).onSuccess { patches ->
+                                        if (patches.isEmpty()) {
+                                            patchStatus = "Gemini returned no valid patch " +
+                                                "for this failure. Nothing was changed. " +
+                                                "Try Ask Gemini, or fix the files manually."
+                                        } else {
+                                            pendingPatches = patches
+                                            patchStatus = "Gemini proposes changing " +
+                                                "${patches.size} file(s). Review below, " +
+                                                "then confirm to push and rebuild."
+                                        }
+                                    }.onFailure { error ->
+                                        patchStatus = error.localizedMessage
+                                            ?: "AI auto-fix failed."
+                                    }
+                                    isPatching = false
+                                }
+                            },
+                            enabled = !isLoadingLog && !isPatching && !isAskingGemini &&
+                                geminiKey.isNotBlank() && buildLog.isNotBlank() &&
+                                githubToken.isNotBlank() &&
+                                patchAttempts < GeminiBuildDoctor.MAX_PATCH_ATTEMPTS,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("ai_auto_fix_retry_button")
+                        ) {
+                            if (isPatching) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Analyzing & patching…")
+                            } else {
+                                Icon(
+                                    Icons.Rounded.Build,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("AI Auto-Fix & Retry")
+                            }
+                        }
+                        if (patchAttempts >= GeminiBuildDoctor.MAX_PATCH_ATTEMPTS) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Auto-fix attempt limit reached for this run. " +
+                                    "Fix the remaining error manually or start a new build.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ForgeAmber
+                            )
+                        }
+                      }
+                    }
+
+                    patchStatus?.let { message ->
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = ForgeIndigoContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (pendingPatches.isNotEmpty()) {
+                        item {
+                          Column {
+                            Text(
+                                text = "Files that will change",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            pendingPatches.forEach { patch ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "${patch.path} " +
+                                            "(${patch.newContent.length} chars)",
+                                        fontFamily = JetBrainsMonoFamily,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        isPatching = true
+                                        scope.launch {
+                                            repository.applySourcePatchesAndRetrigger(
+                                                token = githubToken,
+                                                repoFullName = activeRepo,
+                                                patches = pendingPatches
+                                            ).onSuccess { sha ->
+                                                pendingPatches = emptyList()
+                                                patchStatus = "Fix pushed " +
+                                                    "(${sha.take(7)}). A new build was " +
+                                                    "triggered on GitHub Actions."
+                                                Toast.makeText(
+                                                    context,
+                                                    "AI fix pushed — rebuilding on GitHub…",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }.onFailure { error ->
+                                                patchStatus = "Push failed: " +
+                                                    (error.localizedMessage
+                                                        ?: "unknown error")
+                                            }
+                                            isPatching = false
+                                        }
+                                    },
+                                    enabled = !isPatching,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("ai_patch_confirm_button")
+                                ) {
+                                    Text("Push Fix & Rebuild")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        pendingPatches = emptyList()
+                                        patchStatus = "Patch discarded. Nothing was changed."
+                                    },
+                                    enabled = !isPatching,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Discard")
+                                }
                             }
                           }
                         }

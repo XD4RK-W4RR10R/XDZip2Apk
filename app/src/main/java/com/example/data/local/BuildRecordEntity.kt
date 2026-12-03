@@ -25,5 +25,7 @@ data class BuildRecordEntity(
     val releaseTag: String = "",
     val errorMessage: String? = null,
     val configJson: String = "",
+    val githubRunId: Long = 0L,
+    val buildTarget: String = "",
     val createdAt: Long = System.currentTimeMillis()
 )

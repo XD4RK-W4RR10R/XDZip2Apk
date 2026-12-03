@@ -63,6 +63,7 @@ import com.example.ui.components.formatFileSize
 import com.example.ui.theme.ForgeEmerald
 import com.example.ui.theme.JetBrainsMonoFamily
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -73,6 +74,13 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
 
 /** A launcher-icon PNG entry found inside an APK, with its pixel size. */
 data class LauncherIconEntry(
@@ -102,6 +110,7 @@ data class ApkInspection(
     val largestEntries: List<String> = emptyList(),
     val assetEntryCount: Int = 0,
     val launcherIcons: List<LauncherIconEntry> = emptyList(),
+    val adaptiveIconXmlCount: Int = 0,
     val errorMessage: String? = null
 )
 
@@ -137,6 +146,8 @@ fun ApkToolsDialog(onDismiss: () -> Unit) {
     var pendingRenameOldLabel by remember { mutableStateOf<String?>(null) }
     var pendingRenameNewLabel by remember { mutableStateOf<String?>(null) }
     val settingsStore = remember { SettingsDataStore(context) }
+    val githubToken by settingsStore.githubToken.collectAsState(initial = "")
+    val activeRepo by settingsStore.activeRepo.collectAsState(initial = "")
     val buildServerUrl by settingsStore.customBuildServerUrl.collectAsState(initial = "")
     val buildServerKey by settingsStore.customBuildServerKey.collectAsState(initial = "")
 
@@ -217,7 +228,7 @@ fun ApkToolsDialog(onDismiss: () -> Unit) {
                 val replaced = replaceLauncherIconAndResign(context, source, iconUri, icons)
                 writeAllBytes(context, uri, replaced)
                 "Launcher icon replaced in ${icons.size} entr${if (icons.size == 1) "y" else "ies"} and APK re-signed " +
-                    "(${formatFileSize(replaced.size.toLong())}). Adaptive-icon (vector/XML) apps may still show their vector icon."
+                    "(${formatFileSize(replaced.size.toLong())})."
             }
         }
     }
@@ -247,6 +258,22 @@ fun ApkToolsDialog(onDismiss: () -> Unit) {
                 writeAllBytes(context, uri, renamed)
                 "Renamed to \"$newLabel\" and re-signed (${formatFileSize(renamed.size.toLong())}). " +
                     "It now has the XD AI Studio signer, so it will not update an install signed with the original key."
+            }
+        }
+    }
+
+    var pendingConvertedApk by remember { mutableStateOf<ByteArray?>(null) }
+    val convertedSaveLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")
+    ) { uri ->
+        val bytes = pendingConvertedApk
+        if (uri != null && bytes != null) {
+            runTool {
+                writeAllBytes(context, uri, bytes)
+                pendingConvertedApk = null
+                "Converted universal APK saved (${formatFileSize(bytes.size.toLong())}). " +
+                    "It is signed with the debug key by bundletool, so it will not update " +
+                    "an install signed with your release key."
             }
         }
     }
@@ -463,18 +490,23 @@ fun ApkToolsDialog(onDismiss: () -> Unit) {
                                 Text("Rename app label + re-sign")
                             }
                             Text(
-                                text = "Rename works when the label text is stored in the binary " +
-                                    "AndroidManifest.xml. If the label comes from resources " +
-                                    "(resources.arsc, the common @string/app_name case), rename is " +
-                                    "not supported for that APK and no file is produced.",
+                                text = "Rename rewrites the label in the binary " +
+                                    "AndroidManifest.xml. It also works when the label comes " +
+                                    "from resources (the common @string/app_name case): the " +
+                                    "reference is converted to the new name directly.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(top = 6.dp)
                             )
                             Text(
-                                text = "Icon replacement rewrites ic_launcher*.png entries only. " +
-                                    "Adaptive-icon (vector/XML) apps may keep showing their vector icon, " +
-                                    "and re-signed APKs will not update installs signed with the original key.",
+                                text = "Icon replacement rewrites ic_launcher*.png entries, including " +
+                                    "adaptive-icon foreground PNGs (ic_launcher_foreground.png) when present" +
+                                    (if (result.adaptiveIconXmlCount > 0) {
+                                        " — this APK has ${result.adaptiveIconXmlCount} adaptive-icon XML entr" +
+                                            (if (result.adaptiveIconXmlCount == 1) "y" else "ies") +
+                                            "; if its foreground is a vector drawable instead of a PNG, that part cannot be replaced on-device."
+                                    } else ".") +
+                                    " Re-signed APKs will not update installs signed with the original key.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(top = 6.dp)
@@ -536,6 +568,56 @@ fun ApkToolsDialog(onDismiss: () -> Unit) {
                                     Text("Convert AAB to APK on my server")
                                 }
                             }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Button(
+                                onClick = {
+                                    val source = pickedUri
+                                    if (source != null && !isWorking) {
+                                        isWorking = true
+                                        statusMessage = null
+                                        scope.launch {
+                                            try {
+                                                val apkBytes = withContext(Dispatchers.IO) {
+                                                    val aabBytes = readAllBytes(context, source)
+                                                    convertAabViaGitHubActions(
+                                                        token = githubToken,
+                                                        activeRepoFullName = activeRepo,
+                                                        aabBytes = aabBytes,
+                                                        onStatus = { message ->
+                                                            scope.launch { statusMessage = message }
+                                                        }
+                                                    )
+                                                }
+                                                pendingConvertedApk = apkBytes
+                                                statusMessage =
+                                                    "Conversion finished on GitHub Actions. Choose where to save the APK."
+                                                val base = result.fileName
+                                                    .substringBeforeLast('.')
+                                                    .ifBlank { "app" }
+                                                convertedSaveLauncher.launch("$base-universal.apk")
+                                            } catch (e: Exception) {
+                                                statusMessage = "AAB→APK (GitHub) failed: " +
+                                                    (e.localizedMessage ?: e.javaClass.simpleName)
+                                            }
+                                            isWorking = false
+                                        }
+                                    }
+                                },
+                                enabled = !isWorking && pickedUri != null,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("apk_tools_convert_aab_github_button")
+                            ) {
+                                Text("Convert AAB to APK (GitHub)")
+                            }
+                            Text(
+                                text = "One tap: uploads this AAB + a bundletool workflow to your " +
+                                    "private builder repo, runs it on GitHub Actions, then downloads " +
+                                    "the universal APK. Needs your GitHub token (GitHub tab).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
                             Spacer(modifier = Modifier.height(8.dp))
                             OutlinedButton(
                                 onClick = { shareBundletoolWorkflow(context) },
@@ -764,6 +846,8 @@ private fun buildSizeBreakdown(entries: List<ZipEntryInfo>): Pair<List<String>, 
     return breakdown to largest
 }
 
+// Matches ic_launcher.png / ic_launcher_round.png and adaptive-icon
+// foreground PNGs (ic_launcher_foreground.png) in any density folder.
 private val LAUNCHER_ICON_REGEX = Regex("(?i)(^|/)ic_launcher[^/]*\\.png$")
 
 private fun findLauncherIcons(file: File, entries: List<ZipEntryInfo>): List<LauncherIconEntry> {
@@ -876,7 +960,10 @@ private fun inspectApk(
             sizeBreakdown = breakdown,
             largestEntries = largest,
             assetEntryCount = entries.count { it.name.startsWith("assets/") },
-            launcherIcons = findLauncherIcons(tempFile, entries)
+            launcherIcons = findLauncherIcons(tempFile, entries),
+            adaptiveIconXmlCount = entries.count {
+                Regex("(?i)(^|/)mipmap-anydpi-v26/ic_launcher[^/]*\.xml$").containsMatchIn(it.name)
+            }
         )
     } catch (e: Exception) {
         ApkInspection(
@@ -1065,8 +1152,9 @@ private fun replaceLauncherIconAndResign(
 ): ByteArray {
     if (icons.isEmpty()) {
         throw IllegalStateException(
-            "No ic_launcher PNG entries found in this APK — its icon is likely an adaptive " +
-                "vector/XML icon, which cannot be replaced this way. No APK was produced."
+            "No ic_launcher PNG entries (including adaptive foreground PNGs) found in this APK — " +
+                "its icon is likely a vector drawable, which cannot be replaced on-device without " +
+                "rebuilding resources.arsc. No APK was produced."
         )
     }
     val bitmap = context.contentResolver.openInputStream(iconUri)?.use { input ->
@@ -1205,3 +1293,275 @@ private fun queryDisplayNameAndSize(context: Context, uri: Uri): Pair<String, Lo
 }
 
 private const val MAX_ZIP_ENTRIES_SCANNED = 20_000
+
+// ---------------------------------------------------------------------------
+// One-tap AAB -> APK via GitHub Actions (self-contained; does not depend on
+// ApkForgeRepository). Pushes app.aab + the bundletool workflow to the user's
+// private builder repo (active repo, or an auto-created xdai-aab-tools repo),
+// triggers workflow_dispatch, polls the run, downloads the universal-apk
+// artifact and returns the universal.apk bytes.
+// ---------------------------------------------------------------------------
+
+private val githubToolsClient: OkHttpClient by lazy {
+    OkHttpClient.Builder()
+        .connectTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .writeTimeout(120, TimeUnit.SECONDS)
+        .build()
+}
+
+private fun githubToolsRequest(token: String, url: String): Request.Builder =
+    Request.Builder()
+        .url(url)
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .header("User-Agent", "APKForge-Android/1.0")
+        .header("Authorization", "Bearer ${token.trim()}")
+
+private fun githubToolsJson(
+    token: String,
+    method: String,
+    url: String,
+    body: JSONObject? = null
+): Pair<Int, JSONObject> {
+    val builder = githubToolsRequest(token, url)
+    when (method) {
+        "GET" -> builder.get()
+        "POST" -> builder.post(
+            (body?.toString() ?: "{}").toRequestBody("application/json".toMediaType())
+        )
+        "PATCH" -> builder.patch(
+            (body?.toString() ?: "{}").toRequestBody("application/json".toMediaType())
+        )
+        else -> error("Unsupported method $method")
+    }
+    githubToolsClient.newCall(builder.build()).execute().use { response ->
+        val text = response.body?.string().orEmpty()
+        val json = if (text.isBlank()) JSONObject() else runCatching { JSONObject(text) }
+            .getOrElse { JSONObject().put("message", text.take(300)) }
+        return response.code to json
+    }
+}
+
+private suspend fun convertAabViaGitHubActions(
+    token: String,
+    activeRepoFullName: String,
+    aabBytes: ByteArray,
+    onStatus: (String) -> Unit
+): ByteArray {
+    require(token.isNotBlank()) {
+        "Add your GitHub token in the GitHub tab first, then try again."
+    }
+    require(aabBytes.isNotEmpty()) { "The picked AAB file is empty." }
+    require(aabBytes.size <= 95 * 1024 * 1024) {
+        "AAB is larger than 95 MB; GitHub's blob API cannot accept it. " +
+            "Use your own Linux build server for this file."
+    }
+    val api = "https://api.github.com"
+
+    onStatus("Connecting to GitHub…")
+    val (userCode, userJson) = githubToolsJson(token, "GET", "$api/user")
+    if (userCode !in 200..299) {
+        error("GitHub authentication failed (HTTP $userCode). Check your token.")
+    }
+    val login = userJson.optString("login")
+    require(login.isNotBlank()) { "Could not read your GitHub username." }
+
+    // Resolve target repo: the active builder repo if set, else a dedicated
+    // private xdai-aab-tools repo (created on first use).
+    val cleanedActive = activeRepoFullName.trim()
+        .removePrefix("https://github.com/").trim('/')
+    val (owner, repo) = if (cleanedActive.contains("/")) {
+        cleanedActive.substringBefore("/") to cleanedActive.substringAfter("/")
+    } else {
+        login to "xdai-aab-tools"
+    }
+
+    var (repoCode, repoJson) = githubToolsJson(token, "GET", "$api/repos/$owner/$repo")
+    if (repoCode == 404) {
+        onStatus("Creating private repository $owner/$repo…")
+        val createBody = JSONObject()
+            .put("name", repo)
+            .put("description", "AAB to APK conversion with XD AI Studio via GitHub Actions")
+            .put("private", true)
+            .put("auto_init", true)
+        val (createCode, createJson) = githubToolsJson(token, "POST", "$api/user/repos", createBody)
+        if (createCode !in 200..299) {
+            error(
+                "Could not create repository $owner/$repo (HTTP $createCode): " +
+                    createJson.optString("message")
+            )
+        }
+        repoCode = createCode
+        repoJson = createJson
+        delay(1500)
+    } else if (repoCode !in 200..299) {
+        error("Could not access repository $owner/$repo (HTTP $repoCode).")
+    }
+    val branch = repoJson.optString("default_branch").ifBlank { "main" }
+
+    // Head commit + tree.
+    val (refCode, refJson) = githubToolsJson(
+        token, "GET", "$api/repos/$owner/$repo/git/ref/heads/$branch"
+    )
+    if (refCode !in 200..299) error("Could not read branch '$branch' of $owner/$repo.")
+    val headSha = refJson.optJSONObject("object")?.optString("sha").orEmpty()
+    require(headSha.isNotBlank()) { "Could not resolve HEAD of $owner/$repo." }
+    val (_, headCommitJson) = githubToolsJson(
+        token, "GET", "$api/repos/$owner/$repo/git/commits/$headSha"
+    )
+    val baseTreeSha = headCommitJson.optJSONObject("tree")?.optString("sha").orEmpty()
+
+    fun createBlob(bytes: ByteArray): String {
+        val body = JSONObject()
+            .put("content", Base64.encodeToString(bytes, Base64.NO_WRAP))
+            .put("encoding", "base64")
+        val (code, json) = githubToolsJson(
+            token, "POST", "$api/repos/$owner/$repo/git/blobs", body
+        )
+        if (code !in 200..299) {
+            error("Uploading to $owner/$repo failed (HTTP $code): ${json.optString("message")}")
+        }
+        return json.optString("sha").also {
+            require(it.isNotBlank()) { "GitHub returned no blob SHA." }
+        }
+    }
+
+    onStatus("Uploading AAB to $owner/$repo…")
+    val aabBlob = createBlob(aabBytes)
+    val workflowBlob = createBlob(BUNDLETOOL_WORKFLOW_YAML.toByteArray(Charsets.UTF_8))
+
+    val treeBody = JSONObject()
+        .put(
+            "tree",
+            JSONArray()
+                .put(
+                    JSONObject().put("path", "app.aab").put("mode", "100644")
+                        .put("type", "blob").put("sha", aabBlob)
+                )
+                .put(
+                    JSONObject().put("path", ".github/workflows/aab-to-apk.yml")
+                        .put("mode", "100644").put("type", "blob").put("sha", workflowBlob)
+                )
+        )
+    if (baseTreeSha.isNotBlank()) treeBody.put("base_tree", baseTreeSha)
+    val (treeCode, treeJson) = githubToolsJson(
+        token, "POST", "$api/repos/$owner/$repo/git/trees", treeBody
+    )
+    if (treeCode !in 200..299) error("Creating commit tree failed (HTTP $treeCode).")
+
+    val commitBody = JSONObject()
+        .put("message", "XD AI Studio: convert AAB to universal APK")
+        .put("tree", treeJson.optString("sha"))
+        .put("parents", JSONArray().put(headSha))
+    val (commitCode, commitJson) = githubToolsJson(
+        token, "POST", "$api/repos/$owner/$repo/git/commits", commitBody
+    )
+    if (commitCode !in 200..299) error("Creating commit failed (HTTP $commitCode).")
+    val commitSha = commitJson.optString("sha")
+
+    val (updateCode, _) = githubToolsJson(
+        token, "PATCH", "$api/repos/$owner/$repo/git/refs/heads/$branch",
+        JSONObject().put("sha", commitSha).put("force", false)
+    )
+    if (updateCode !in 200..299) error("Pushing to $owner/$repo failed (HTTP $updateCode).")
+
+    // Trigger workflow_dispatch (retry while GitHub indexes the new workflow).
+    onStatus("Starting bundletool workflow on GitHub Actions…")
+    val dispatchBody = JSONObject()
+        .put("ref", branch)
+        .put("inputs", JSONObject().put("aab_path", "app.aab"))
+    var dispatched = false
+    var lastDispatchCode = 0
+    repeat(6) {
+        if (!dispatched) {
+            val (code, _) = githubToolsJson(
+                token, "POST",
+                "$api/repos/$owner/$repo/actions/workflows/aab-to-apk.yml/dispatches",
+                dispatchBody
+            )
+            lastDispatchCode = code
+            if (code == 204) dispatched = true else delay(5000)
+        }
+    }
+    if (!dispatched) {
+        error(
+            "Could not start the workflow (HTTP $lastDispatchCode). " +
+                "Check that Actions is enabled on $owner/$repo and the token can run workflows."
+        )
+    }
+
+    // Poll for the run belonging to our commit.
+    onStatus("Converting on GitHub Actions (bundletool)…")
+    var runId = 0L
+    var conclusion: String? = null
+    val deadlineMs = System.currentTimeMillis() + 10 * 60 * 1000L
+    while (System.currentTimeMillis() < deadlineMs) {
+        delay(10_000)
+        val (runsCode, runsJson) = githubToolsJson(
+            token, "GET",
+            "$api/repos/$owner/$repo/actions/workflows/aab-to-apk.yml/runs" +
+                "?event=workflow_dispatch&per_page=10"
+        )
+        if (runsCode !in 200..299) continue
+        val runs = runsJson.optJSONArray("workflow_runs") ?: continue
+        for (i in 0 until runs.length()) {
+            val run = runs.optJSONObject(i) ?: continue
+            if (run.optString("head_sha") == commitSha) {
+                runId = run.optLong("id")
+                val status = run.optString("status")
+                onStatus("GitHub Actions run #$runId: $status…")
+                if (status == "completed") {
+                    conclusion = run.optString("conclusion")
+                }
+                break
+            }
+        }
+        if (conclusion != null) break
+    }
+    if (runId == 0L) {
+        error("Timed out waiting for the GitHub Actions run to appear. Check $owner/$repo Actions tab.")
+    }
+    if (conclusion == null) {
+        error("Conversion is still running after 10 minutes (run #$runId). Check $owner/$repo Actions tab.")
+    }
+    if (conclusion != "success") {
+        error("Bundletool workflow finished with '$conclusion' (run #$runId). Open the run log on GitHub for details.")
+    }
+
+    // Download the universal-apk artifact.
+    onStatus("Downloading converted APK…")
+    val (artCode, artJson) = githubToolsJson(
+        token, "GET", "$api/repos/$owner/$repo/actions/runs/$runId/artifacts"
+    )
+    if (artCode !in 200..299) error("Could not list run artifacts (HTTP $artCode).")
+    val artifacts = artJson.optJSONArray("artifacts") ?: JSONArray()
+    var downloadUrl = ""
+    for (i in 0 until artifacts.length()) {
+        val artifact = artifacts.optJSONObject(i) ?: continue
+        if (artifact.optString("name") == "universal-apk") {
+            downloadUrl = artifact.optString("archive_download_url")
+            break
+        }
+    }
+    require(downloadUrl.isNotBlank()) { "The workflow produced no universal-apk artifact." }
+
+    val downloadRequest = githubToolsRequest(token, downloadUrl).get().build()
+    val zipBytes = githubToolsClient.newCall(downloadRequest).execute().use { response ->
+        if (!response.isSuccessful) {
+            error("Downloading the converted APK failed (HTTP ${response.code}).")
+        }
+        response.body?.bytes() ?: error("GitHub returned an empty artifact.")
+    }
+
+    ZipInputStream(zipBytes.inputStream()).use { zipIn ->
+        var entry = zipIn.nextEntry
+        while (entry != null) {
+            if (!entry.isDirectory && entry.name.endsWith("universal.apk")) {
+                return zipIn.readBytes()
+            }
+            entry = zipIn.nextEntry
+        }
+    }
+    error("universal.apk was not found inside the downloaded artifact.")
+}

@@ -16,6 +16,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -88,6 +89,12 @@ public class StubWebActivity extends Activity {
     private boolean permNotifications = false;
     private String customUserAgent = "";
     private String customJs = "";
+    private boolean pullToRefresh = false;
+    private String deepLinkScheme = "";
+    private boolean enableShareTarget = false;
+    private String pendingSharedText = null;
+    private float pullStartY = -1f;
+    private boolean pullArmed = false;
 
     private static final int FILE_CHOOSER_REQUEST = 1001;
     private static final int RUNTIME_PERM_REQUEST = 1002;
@@ -153,15 +160,13 @@ public class StubWebActivity extends Activity {
         LinearLayout rootLayout = new LinearLayout(this);
         rootLayout.setOrientation(LinearLayout.VERTICAL);
 
-        if (showProgressBar) {
-            progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-            progressBar.setMax(100);
-            progressBar.setVisibility(View.GONE);
-            rootLayout.addView(
-                progressBar,
-                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 6)
-            );
-        }
+        progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setMax(100);
+        progressBar.setVisibility(View.GONE);
+        rootLayout.addView(
+            progressBar,
+            new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 6)
+        );
 
         webView = new WebView(this);
         WebSettings ws = webView.getSettings();
@@ -224,6 +229,7 @@ public class StubWebActivity extends Activity {
                 if (customJs != null && !customJs.isEmpty()) {
                     view.evaluateJavascript(customJs, null);
                 }
+                injectSharedText();
             }
 
             @Override
@@ -238,7 +244,7 @@ public class StubWebActivity extends Activity {
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onProgressChanged(WebView view, int newProgress) {
-                if (progressBar != null) {
+                if (progressBar != null && showProgressBar) {
                     progressBar.setProgress(newProgress);
                     progressBar.setVisibility(newProgress > 0 && newProgress < 100 ? View.VISIBLE : View.GONE);
                 }
@@ -359,8 +365,133 @@ public class StubWebActivity extends Activity {
             }, splashDurationMs);
         }
 
+        if (pullToRefresh) {
+            setupPullToRefresh();
+        }
+
         setContentView(container);
-        webView.loadUrl(entryUrl);
+        handleIncomingIntent(getIntent(), true);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIncomingIntent(intent, false);
+    }
+
+    /**
+     * Deep link (scheme://open?url=<encoded>) and share-target handling,
+     * matching the cloud-generated shell. On the initial launch this also
+     * performs the first page load.
+     */
+    private void handleIncomingIntent(Intent incoming, boolean initial) {
+        if (incoming != null && enableShareTarget
+                && Intent.ACTION_SEND.equals(incoming.getAction())
+                && "text/plain".equals(incoming.getType())) {
+            String shared = incoming.getStringExtra(Intent.EXTRA_TEXT);
+            shared = shared == null ? "" : shared.trim();
+            if (shared.startsWith("http://") || shared.startsWith("https://")) {
+                webView.loadUrl(shared);
+                return;
+            }
+            if (!shared.isEmpty()) {
+                pendingSharedText = shared;
+                if (initial) {
+                    webView.loadUrl(entryUrl);
+                } else {
+                    injectSharedText();
+                }
+                return;
+            }
+        }
+        Uri data = incoming == null ? null : incoming.getData();
+        if (data != null && !deepLinkScheme.isEmpty()
+                && deepLinkScheme.equals(data.getScheme())) {
+            String target = data.getQueryParameter("url");
+            if (target != null && isSafeTargetUrl(target.trim())) {
+                webView.loadUrl(target.trim());
+                return;
+            }
+            String path = data.getPath() == null ? "" : data.getPath().replaceAll("^/+|/+$", "");
+            if (!path.isEmpty() && !"open".equals(path)) {
+                String base = "WEB_URL".equals(sourceType)
+                    ? entryUrl.replaceAll("/+$", "")
+                    : "https://" + LOCAL_HOST;
+                String query = data.getQuery() == null ? "" : "?" + data.getQuery();
+                webView.loadUrl(base + "/" + path + query);
+                return;
+            }
+        }
+        if (initial) {
+            webView.loadUrl(entryUrl);
+        }
+    }
+
+    private boolean isSafeTargetUrl(String url) {
+        return url.startsWith("http://") || url.startsWith("https://")
+            || url.startsWith("file://");
+    }
+
+    private void injectSharedText() {
+        if (pendingSharedText == null || webView == null) return;
+        String quoted = JSONObject.quote(pendingSharedText);
+        webView.evaluateJavascript(
+            "window.__xdSharedText=" + quoted
+                + ";window.dispatchEvent(new CustomEvent('xd-shared-text',{detail:" + quoted + "}));",
+            null
+        );
+        pendingSharedText = null;
+    }
+
+    /**
+     * Minimal pull-to-refresh without external dependencies: a downward
+     * pull starting at the top of the page arms a reload on release, with
+     * the top progress bar as the visual cue. Touches are never consumed,
+     * so normal scrolling/clicking is unaffected.
+     */
+    private void setupPullToRefresh() {
+        final float thresholdPx = 72f * getResources().getDisplayMetrics().density;
+        webView.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        pullStartY = webView.getScrollY() == 0 ? event.getY() : -1f;
+                        pullArmed = false;
+                        break;
+                    case MotionEvent.ACTION_MOVE:
+                        if (pullStartY >= 0f && webView.getScrollY() == 0) {
+                            float dy = event.getY() - pullStartY;
+                            if (dy > thresholdPx / 2f && progressBar != null) {
+                                progressBar.setProgress(
+                                    (int) Math.min(100f, dy / thresholdPx * 100f));
+                                progressBar.setVisibility(View.VISIBLE);
+                            }
+                            pullArmed = dy > thresholdPx;
+                        } else {
+                            pullArmed = false;
+                        }
+                        break;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        if (pullArmed && event.getActionMasked() == MotionEvent.ACTION_UP) {
+                            if (progressBar != null) {
+                                progressBar.setProgress(100);
+                            }
+                            webView.reload();
+                        } else if (progressBar != null && !showProgressBar) {
+                            progressBar.setVisibility(View.GONE);
+                        }
+                        pullStartY = -1f;
+                        pullArmed = false;
+                        break;
+                    default:
+                        break;
+                }
+                return false;
+            }
+        });
     }
 
     private void indexAssets(String dir) {
@@ -561,6 +692,9 @@ public class StubWebActivity extends Activity {
             permNotifications = obj.optBoolean("permNotifications", permNotifications);
             customUserAgent = obj.optString("customUserAgent", "");
             customJs = obj.optString("customJsInjection", "");
+            pullToRefresh = obj.optBoolean("pullToRefresh", pullToRefresh);
+            deepLinkScheme = sanitizeScheme(obj.optString("deepLinkScheme", ""));
+            enableShareTarget = obj.optBoolean("enableShareTarget", enableShareTarget);
 
             String orientation = obj.optString("orientation", "AUTO");
             if ("PORTRAIT".equals(orientation)) {
@@ -569,6 +703,14 @@ public class StubWebActivity extends Activity {
                 setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
             }
         } catch (Exception ignored) {}
+    }
+
+    private static String sanitizeScheme(String raw) {
+        if (raw == null) return "";
+        String cleaned = raw.trim().toLowerCase(Locale.US);
+        if (cleaned.endsWith("://")) cleaned = cleaned.substring(0, cleaned.length() - 3);
+        if (cleaned.endsWith(":")) cleaned = cleaned.substring(0, cleaned.length() - 1);
+        return cleaned.matches("[a-z][a-z0-9+.-]*") ? cleaned : "";
     }
 
     private static String escapeHtml(String s) {

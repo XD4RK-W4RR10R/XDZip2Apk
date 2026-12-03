@@ -623,13 +623,20 @@ object GeminiBuildDoctor {
             )
         }
 
+        callGemini(key, payload).mapCatching { bodyText ->
+            parseDiagnosis(bodyText)
+                ?: throw IllegalStateException("Gemini returned an empty diagnosis. Try again.")
+        }
+    }
+
+    /** One generateContent round-trip. Never echoes [key] in errors. */
+    private fun callGemini(key: String, payload: JSONObject): Result<String> {
         val request = Request.Builder()
             .url(ENDPOINT)
             .header("x-goog-api-key", key)
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
-
-        runCatching {
+        return runCatching {
             client.newCall(request).execute().use { response ->
                 val bodyText = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
@@ -638,17 +645,36 @@ object GeminiBuildDoctor {
                             .optJSONObject("error")
                             ?.optString("message")
                             .orEmpty()
-                    }.getOrDefault("")
+                    }.getOrDefault("").replace(key, "***")
                     throw IllegalStateException(
                         "Gemini request failed (HTTP ${response.code})" +
                             if (detail.isNotBlank()) ": $detail" else ""
                     )
                 }
-                parseDiagnosis(bodyText)
-                    ?: throw IllegalStateException("Gemini returned an empty diagnosis. Try again.")
+                bodyText
             }
         }
     }
+
+    private fun geminiPayload(prompt: String, maxOutputTokens: Int): JSONObject =
+        JSONObject().apply {
+            put(
+                "contents",
+                JSONArray().put(
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(JSONObject().put("text", prompt))
+                    )
+                )
+            )
+            put(
+                "generationConfig",
+                JSONObject().apply {
+                    put("temperature", 0.2)
+                    put("maxOutputTokens", maxOutputTokens)
+                }
+            )
+        }
 
     /** Extract candidates[0].content.parts[*].text from a generateContent response. */
     internal fun parseDiagnosis(responseJson: String): String? {
@@ -669,5 +695,209 @@ object GeminiBuildDoctor {
             }
         }
         return text.ifBlank { null }
+    }
+
+    // ---------------------------------------------------------------------
+    // AI source patching: error lines -> implicated files -> Gemini JSON
+    // patch list -> validated full-file replacements the user confirms.
+    // ---------------------------------------------------------------------
+
+    /** A validated full-file replacement proposed by Gemini. */
+    data class SourcePatch(
+        val path: String,
+        val newContent: String
+    )
+
+    const val MAX_PATCH_FILES = 3
+    const val MAX_PATCH_ATTEMPTS = 3
+
+    /** Per-file cap for content sent to Gemini; larger files are skipped. */
+    const val MAX_SOURCE_FILE_CHARS = 30_000
+
+    /** Cap for a single patched file coming back from Gemini. */
+    private const val MAX_PATCH_CONTENT_CHARS = 200_000
+    private const val MAX_ERROR_LINES = 60
+
+    private val SECRET_FILE_NAMES = setOf(
+        "google-services.json", "local.properties", "credentials.json",
+        ".env", "id_rsa", "id_ed25519"
+    )
+    private val SECRET_EXTENSIONS = listOf(
+        ".jks", ".keystore", ".p12", ".pfx", ".pem", ".key", ".der"
+    )
+
+    /**
+     * A patch path is safe only if it is a plain relative repo path that is
+     * not a workflow, secret, or signing file.
+     */
+    fun isSafePatchPath(path: String): Boolean {
+        val clean = path.trim()
+        if (clean.isEmpty() || clean.length > 300) return false
+        if (clean.startsWith("/") || clean.startsWith("\\")) return false
+        if (clean.contains("\\") || clean.contains("\u0000")) return false
+        val segments = clean.split('/')
+        if (segments.any { it.isEmpty() || it == "." || it == ".." }) return false
+        val lower = clean.lowercase()
+        if (lower.startsWith(".github/")) return false
+        val fileName = segments.last().lowercase()
+        if (fileName in SECRET_FILE_NAMES) return false
+        if (fileName.startsWith(".env")) return false
+        if (fileName.startsWith("id_rsa") || fileName.startsWith("credentials")) return false
+        if (SECRET_EXTENSIONS.any { fileName.endsWith(it) }) return false
+        return true
+    }
+
+    /** Lines that look like build errors, deduplicated and capped. */
+    fun extractErrorLines(log: String): List<String> {
+        if (log.isBlank()) return emptyList()
+        val markers = listOf(
+            "e: file:", "error:", "error ", "failed", "failure", "exception",
+            "unresolved reference", "cannot find symbol", "aapt", "manifest merger"
+        )
+        return log.lineSequence()
+            .map { it.trim() }
+            .filter { line ->
+                line.isNotEmpty() && markers.any { line.lowercase().contains(it) }
+            }
+            .distinct()
+            .take(MAX_ERROR_LINES)
+            .toList()
+    }
+
+    /**
+     * Repo-relative paths implicated by the log: Kotlin/Java compiler
+     * `file:///.../work/<repo>/<repo>/<path>:line` references, AAPT/XML
+     * paths, and plain relative source paths. Only safe paths are returned.
+     */
+    fun extractImplicatedPaths(log: String): List<String> {
+        if (log.isBlank()) return emptyList()
+        val found = linkedSetOf<String>()
+
+        // file:///home/runner/work/<repo>/<repo>/<path>:<line>:<col>
+        val runnerRegex = Regex("""file:///[^\s]*?/work/[^/\s]+/[^/\s]+/([^\s:]+\.[A-Za-z0-9]+)(?::\d+)?""")
+        runnerRegex.findAll(log).forEach { match ->
+            found += match.groupValues[1]
+        }
+
+        // Relative source paths, e.g. app/src/main/java/com/x/Main.kt:12
+        val relativeRegex = Regex(
+            """(?<![\w/.-])((?:app|src|android|web|public)/[\w./-]+\.(?:kt|kts|java|xml|gradle|json|properties|html|js|jsx|ts|tsx|css|toml))(?::\d+)?"""
+        )
+        relativeRegex.findAll(log).forEach { match ->
+            found += match.groupValues[1]
+        }
+
+        // Well-known root build files named in errors.
+        listOf(
+            "build.gradle", "build.gradle.kts", "settings.gradle",
+            "settings.gradle.kts", "gradle.properties", "package.json",
+            "app/build.gradle", "app/build.gradle.kts",
+            "gradle/libs.versions.toml", "AndroidManifest.xml",
+            "app/src/main/AndroidManifest.xml"
+        ).forEach { candidate ->
+            if (log.contains(candidate)) found += candidate
+        }
+
+        return found
+            .map { it.trim().removePrefix("./").trimStart('/') }
+            .filter { isSafePatchPath(it) }
+            .distinct()
+            .take(MAX_PATCH_FILES * 2)
+    }
+
+    /**
+     * Ask Gemini for a structured patch list fixing [log]'s errors, given
+     * the current contents of the implicated [files] (path -> content).
+     * Only paths present in [files] may be patched; anything else in the
+     * reply is discarded. Returns an empty list when Gemini proposes no
+     * valid change.
+     */
+    suspend fun requestSourcePatches(
+        apiKey: String,
+        log: String,
+        files: Map<String, String>,
+        context: String
+    ): Result<List<SourcePatch>> = withContext(Dispatchers.IO) {
+        val key = apiKey.trim()
+        if (key.isEmpty()) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Add your free Gemini API key first (aistudio.google.com/apikey).")
+            )
+        }
+        val usable = files.filterKeys { isSafePatchPath(it) }
+            .filterValues { it.isNotEmpty() && it.length <= MAX_SOURCE_FILE_CHARS }
+            .entries.take(MAX_PATCH_FILES)
+        if (usable.isEmpty()) {
+            return@withContext Result.success(emptyList())
+        }
+
+        val errorLines = extractErrorLines(log).joinToString("\n")
+            .ifBlank { log.takeLast(MAX_LOG_CHARS) }
+        val fileBlocks = usable.joinToString("\n\n") { (path, content) ->
+            "===== FILE: $path =====\n$content"
+        }
+        val allowedPaths = usable.map { it.key }.toSet()
+
+        val prompt = """
+            You fix Android/GitHub Actions build errors by editing source files.
+            Context: $context
+
+            Build error lines:
+            $errorLines
+
+            Current contents of the implicated files:
+            $fileBlocks
+
+            Reply with ONLY a JSON array, no markdown, no explanation, in exactly
+            this shape:
+            [{"path": "<one of the file paths above>", "newContent": "<complete corrected file content>"}]
+
+            Rules:
+            - At most $MAX_PATCH_FILES files. Only use paths listed above.
+            - newContent must be the COMPLETE file, not a diff or snippet.
+            - Make the smallest change that fixes the error. Keep everything else identical.
+            - Never add secrets, passwords, tokens or signing keys.
+            - If you cannot fix it by editing these files, reply with [].
+        """.trimIndent()
+
+        callGemini(key, geminiPayload(prompt, maxOutputTokens = 8192))
+            .mapCatching { bodyText ->
+                val reply = parseDiagnosis(bodyText)
+                    ?: throw IllegalStateException("Gemini returned an empty reply. Try again.")
+                parsePatchList(reply, allowedPaths)
+                    .filter { patch ->
+                        // Drop no-op patches identical to the current file.
+                        patch.newContent != files[patch.path]
+                    }
+            }
+    }
+
+    /**
+     * Defensive parse of Gemini's patch reply: tolerates code fences and
+     * surrounding prose, validates every path against [allowedPaths] and
+     * [isSafePatchPath], caps count and size, dedupes by path.
+     */
+    internal fun parsePatchList(reply: String, allowedPaths: Set<String>): List<SourcePatch> {
+        val start = reply.indexOf('[')
+        val end = reply.lastIndexOf(']')
+        if (start < 0 || end <= start) return emptyList()
+        val array = runCatching { JSONArray(reply.substring(start, end + 1)) }
+            .getOrNull() ?: return emptyList()
+
+        val patches = linkedMapOf<String, SourcePatch>()
+        for (i in 0 until array.length()) {
+            if (patches.size >= MAX_PATCH_FILES) break
+            val item = array.optJSONObject(i) ?: continue
+            val path = item.optString("path").trim().removePrefix("./").trimStart('/')
+            val newContent = item.optString("newContent")
+            if (path.isEmpty() || newContent.isBlank()) continue
+            if (path !in allowedPaths) continue
+            if (!isSafePatchPath(path)) continue
+            if (newContent.length > MAX_PATCH_CONTENT_CHARS) continue
+            if (path !in patches) {
+                patches[path] = SourcePatch(path = path, newContent = newContent)
+            }
+        }
+        return patches.values.toList()
     }
 }

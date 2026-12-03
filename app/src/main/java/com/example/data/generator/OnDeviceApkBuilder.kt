@@ -45,6 +45,7 @@ object OnDeviceApkBuilder {
     private const val STUB_PKG_PLACEHOLDER = "com.apkforge.stub.template00000000"
     private const val STUB_LABEL_PLACEHOLDER = "APKForgeStubAppLabelPlaceholder0000000000000000000000"
     private const val STUB_VERSION_PLACEHOLDER = "1.0.0"
+    private const val STUB_SCHEME_PLACEHOLDER = "xdaischeme"
 
     fun buildInstantApk(context: Context, config: AppBuildConfig): LocalApkBuildResult {
         val pkg = AndroidProjectGenerator.sanitizePackageName(config.packageName)
@@ -93,13 +94,23 @@ object OnDeviceApkBuilder {
             newLabel = appLabel,
             newVersionName = versionName,
             newVersionCode = config.versionCode,
-            enabledPermissions = enabledPermissions
+            enabledPermissions = enabledPermissions,
+            newDeepLinkScheme = config.deepLinkScheme
         )
         val patchedArsc = patchResourcesArscPackage(rawArsc, pkg)
         val iconPng = buildIconPngBytes(context, config)
         val configJsonBytes = buildConfigJson(config, appLabel).toByteArray(Charsets.UTF_8)
 
         val wwwMap = WebBundlePreparer.prepareWebAssetsForRuntime(context, config)
+        WebBundlePreparer.lastZipDroppedWarning?.let { warnings += it }
+        // Pull-to-refresh, deep link and share target are implemented in
+        // the stub activity. AdMob is not (no ads SDK in the stub), so
+        // surface that instead of silently ignoring the setting.
+        if (config.admobAppId.isNotBlank() || config.admobBannerId.isNotBlank() ||
+            config.admobInterstitialId.isNotBlank()
+        ) {
+            warnings += "AdMob ads are not included in the on-device instant app (no ads SDK in the stub); use Cloud Build for ads."
+        }
         if (config.sourceType == SourceType.PROJECT_ZIP && config.zipIsNodeProject) {
             warnings += "AI Studio / React TypeScript bundle compiled with embedded runtime loader (requires internet on first launch for CDN dependencies)."
         }
@@ -203,13 +214,15 @@ object OnDeviceApkBuilder {
 
 
     /**
-     * Renames the app label by replacing every string-pool entry in the binary
-     * AndroidManifest.xml that exactly equals [oldLabel], then strips old
+     * Renames the app label in the binary AndroidManifest.xml, then strips old
      * signatures and re-signs with the persistent XD AI Studio identity.
      *
-     * Most apps store android:label as a resource reference (@string/app_name);
-     * then the label text lives in resources.arsc, not in the manifest string
-     * pool, and this throws instead of producing a broken APK.
+     * Both label forms are handled: a literal label string in the manifest
+     * string pool is replaced in place, and a resource reference
+     * (@string/app_name, the common case where the text lives in
+     * resources.arsc) is converted to a literal TYPE_STRING attribute pointing
+     * at the new label appended to the manifest string pool. resources.arsc
+     * itself is not modified.
      */
     fun renameApkLabelAndResign(
         context: Context,
@@ -243,10 +256,15 @@ object OnDeviceApkBuilder {
     }
 
     /**
-     * Rebuilds only the ResStringPool chunk of a binary XML (AXML) file,
-     * replacing strings exactly equal to [oldLabel] with [newLabel]. The file
-     * header size, pool chunk size, string offsets and styles start are
-     * updated; every other chunk (and any style data) is copied byte-for-byte.
+     * Rebuilds the ResStringPool chunk of a binary XML (AXML) file so the
+     * <application> android:label reads [newLabel]: pool strings exactly
+     * equal to [oldLabel] are replaced, a literal label attribute's pool
+     * entry is overwritten, and a reference label attribute
+     * (TYPE_REFERENCE/TYPE_ATTRIBUTE, e.g. @string/app_name) is converted to
+     * TYPE_STRING pointing at [newLabel] in the rebuilt pool (appended when
+     * not already present). The file header size, pool chunk size, string
+     * count/offsets and styles start are updated; every other chunk (and any
+     * style data) is copied byte-for-byte apart from that one attribute.
      * Both UTF-8 and UTF-16 pools are supported, including the two-word
      * UTF-16 length form for long strings.
      */
@@ -350,21 +368,102 @@ object OnDeviceApkBuilder {
             }
         }
 
-        if (strings.none { it == oldLabel }) {
-            throw IllegalStateException(
-                "App label \"$oldLabel\" is not in the manifest string pool — it is " +
-                    "stored in resources (resources.arsc), so rename is not supported " +
-                    "for this APK. No APK was produced."
+        // Locate <application android:label="..."> among the element chunks.
+        // ResXMLTree_attrExt follows the node header (lineNumber + comment);
+        // each attribute is 20 bytes: ns, name, rawValue, then the typed
+        // value (size u16, res0 u8, dataType u8, data u32).
+        val androidNs = "http://schemas.android.com/apk/res/android"
+        var labelAttrOffset = -1
+        var labelAttrType = -1
+        var labelAttrData = 0
+        var chunkPos = fileHeaderSize
+        while (chunkPos + 8 <= axml.size && labelAttrOffset < 0) {
+            val chunkType = u16(chunkPos)
+            val chunkHeaderSize = u16(chunkPos + 2)
+            val chunkSize = u32(chunkPos + 4)
+            require(chunkSize >= 8 && chunkPos + chunkSize <= axml.size) {
+                "Corrupt AndroidManifest.xml chunk at offset $chunkPos."
+            }
+            if (chunkType == 0x0102 && chunkHeaderSize >= 16 &&
+                chunkSize >= chunkHeaderSize + 20
+            ) {
+                val ext = chunkPos + chunkHeaderSize
+                if (strings.getOrNull(u32(ext + 4)) == "application") {
+                    val attributeStart = u16(ext + 8)
+                    val attributeSize = u16(ext + 10)
+                    val attributeCount = u16(ext + 12)
+                    if (attributeSize >= 20) {
+                        for (a in 0 until attributeCount) {
+                            val attr = ext + attributeStart + a * attributeSize
+                            if (attr + 20 > chunkPos + chunkSize) break
+                            val attrNsIndex = u32(attr)
+                            val attrNs = if (attrNsIndex == -1) {
+                                null
+                            } else {
+                                strings.getOrNull(attrNsIndex)
+                            }
+                            if (strings.getOrNull(u32(attr + 4)) == "label" &&
+                                (attrNs == null || attrNs == androidNs)
+                            ) {
+                                labelAttrOffset = attr
+                                labelAttrType = axml[attr + 15].toInt() and 0xFF
+                                labelAttrData = u32(attr + 16)
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+            chunkPos += chunkSize
+        }
+
+        val finalStrings = strings
+            .map { if (it == oldLabel) newLabel else it }
+            .toMutableList()
+        // Pool index the label attribute must be converted to point at, or
+        // -1 when no attribute conversion is needed (literal label).
+        var convertAttrToStringIndex = -1
+        when {
+            labelAttrOffset >= 0 && (labelAttrType == 0x01 || labelAttrType == 0x02) -> {
+                // TYPE_REFERENCE (@string/app_name) or TYPE_ATTRIBUTE:
+                // append the new label to the pool if needed and repoint
+                // the attribute at it as a literal string below.
+                var index = finalStrings.indexOf(newLabel)
+                if (index < 0) {
+                    finalStrings += newLabel
+                    index = finalStrings.lastIndex
+                }
+                convertAttrToStringIndex = index
+            }
+            labelAttrOffset >= 0 && labelAttrType == 0x03 -> {
+                // TYPE_STRING: overwrite the pool entry the attribute uses,
+                // even if it differs from oldLabel (e.g. localized label).
+                if (labelAttrData in finalStrings.indices) {
+                    finalStrings[labelAttrData] = newLabel
+                } else if (strings.none { it == oldLabel }) {
+                    throw IllegalStateException(
+                        "App label \"$oldLabel\" was not found in AndroidManifest.xml. " +
+                            "No APK was produced."
+                    )
+                }
+            }
+            labelAttrOffset >= 0 -> throw IllegalStateException(
+                "android:label has unexpected value type $labelAttrType in " +
+                    "AndroidManifest.xml, so rename is not supported for this APK. " +
+                    "No APK was produced."
+            )
+            strings.none { it == oldLabel } -> throw IllegalStateException(
+                "No android:label found on <application> and label \"$oldLabel\" is " +
+                    "not in the manifest string pool. No APK was produced."
             )
         }
-        val replaced = strings.map { if (it == oldLabel) newLabel else it }
 
         // Re-encode the strings data in the pool's own encoding.
         val stringsOut = ByteArrayOutputStream()
-        val newOffsets = IntArray(stringCount)
-        for (i in 0 until stringCount) {
+        val newOffsets = IntArray(finalStrings.size)
+        for (i in finalStrings.indices) {
             newOffsets[i] = stringsOut.size()
-            val value = replaced[i]
+            val value = finalStrings[i]
             if (isUtf8) {
                 val utf8 = value.toByteArray(Charsets.UTF_8)
                 require(value.length < 0x8000 && utf8.size < 0x8000) {
@@ -409,7 +508,7 @@ object OnDeviceApkBuilder {
             ByteArray(0)
         }
 
-        val newStringsStart = poolHeaderSize + (stringCount + styleCount) * 4
+        val newStringsStart = poolHeaderSize + (finalStrings.size + styleCount) * 4
         val newStylesStart = if (stylesBytes.isNotEmpty()) {
             newStringsStart + newStringsBytes.size
         } else {
@@ -423,12 +522,13 @@ object OnDeviceApkBuilder {
         val header = axml.copyOfRange(poolOffset, poolOffset + poolHeaderSize)
         val headerBuf = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
         headerBuf.putInt(4, newPoolSize)
+        headerBuf.putInt(8, finalStrings.size)
         headerBuf.putInt(12, styleCount)
         headerBuf.putInt(16, flags and (1 shl 0).inv())
         headerBuf.putInt(20, newStringsStart)
         headerBuf.putInt(24, newStylesStart)
         poolOut.write(header)
-        val offsetsBuf = ByteBuffer.allocate(stringCount * 4).order(ByteOrder.LITTLE_ENDIAN)
+        val offsetsBuf = ByteBuffer.allocate(finalStrings.size * 4).order(ByteOrder.LITTLE_ENDIAN)
         newOffsets.forEach { offsetsBuf.putInt(it) }
         poolOut.write(offsetsBuf.array())
         poolOut.write(styleOffsetsBytes)
@@ -444,7 +544,25 @@ object OnDeviceApkBuilder {
         out.write(fileHeader)
         out.write(newPool)
         out.write(axml, poolOffset + poolSize, axml.size - poolOffset - poolSize)
-        return out.toByteArray()
+        val result = out.toByteArray()
+        if (convertAttrToStringIndex >= 0) {
+            // The attribute sits after the pool chunk, so it shifts by the
+            // pool size change. Convert it to a literal string attribute:
+            // rawValue and typed data both become the pool index.
+            val delta = newPool.size - poolSize
+            val attrPos = if (labelAttrOffset >= poolOffset + poolSize) {
+                labelAttrOffset + delta
+            } else {
+                labelAttrOffset
+            }
+            val buf = ByteBuffer.wrap(result).order(ByteOrder.LITTLE_ENDIAN)
+            buf.putInt(attrPos + 8, convertAttrToStringIndex)
+            buf.putShort(attrPos + 12, 8.toShort())
+            result[attrPos + 14] = 0
+            result[attrPos + 15] = 0x03 // TYPE_STRING
+            buf.putInt(attrPos + 16, convertAttrToStringIndex)
+        }
+        return result
     }
 
     private fun rebuildApkStrippingSignatures(
@@ -550,6 +668,12 @@ object OnDeviceApkBuilder {
             put("customUserAgent", config.customUserAgent)
             put("customJsInjection", config.customJsInjection)
             put("orientation", config.orientation.name)
+            put("pullToRefresh", config.pullToRefresh)
+            put("deepLinkScheme", config.deepLinkScheme.trim())
+            put("enableShareTarget", config.enableShareTarget)
+            put("admobAppId", config.admobAppId.trim())
+            put("admobBannerId", config.admobBannerId.trim())
+            put("admobInterstitialId", config.admobInterstitialId.trim())
         }.toString()
     }
 
@@ -618,7 +742,8 @@ object OnDeviceApkBuilder {
         enabledPermissions: Set<String> = setOf(
             "android.permission.INTERNET",
             "android.permission.ACCESS_NETWORK_STATE"
-        )
+        ),
+        newDeepLinkScheme: String = ""
     ): ByteArray {
         val buf = ByteBuffer.wrap(manifestBytes).order(ByteOrder.LITTLE_ENDIAN)
         val spOffset = 8
@@ -647,6 +772,9 @@ object OnDeviceApkBuilder {
             }
         }
 
+        val cleanScheme = newDeepLinkScheme.trim().lowercase()
+            .removeSuffix("://").removeSuffix(":")
+            .takeIf { it.matches(Regex("[a-z][a-z0-9+.-]*")) }
         var versionCodeNameIdx = -1
         var usesPermTagIdx = -1
         var nameAttrIdx = -1
@@ -655,6 +783,8 @@ object OnDeviceApkBuilder {
                 STUB_PKG_PLACEHOLDER -> strings[i] = newPackage
                 STUB_LABEL_PLACEHOLDER -> strings[i] = newLabel
                 STUB_VERSION_PLACEHOLDER -> strings[i] = newVersionName
+                // Blank/invalid scheme: leave the harmless placeholder.
+                STUB_SCHEME_PLACEHOLDER -> if (cleanScheme != null) strings[i] = cleanScheme
                 "versionCode" -> versionCodeNameIdx = i
                 "uses-permission" -> usesPermTagIdx = i
                 "name" -> nameAttrIdx = i

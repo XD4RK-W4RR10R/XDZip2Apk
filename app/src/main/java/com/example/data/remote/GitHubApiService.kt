@@ -22,6 +22,7 @@ import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.GET
+import retrofit2.http.Headers
 import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.PUT
@@ -56,6 +57,17 @@ interface GitHubApiService {
         @Path("path", encoded = true) path: String,
         @Query("ref") ref: String? = null
     ): Response<GetContentResponse>
+
+    // Raw file body (no base64 envelope). Used by the AI Build Doctor to
+    // fetch implicated source files from the builder repo for patching.
+    @Headers("Accept: application/vnd.github.raw+json")
+    @GET("repos/{owner}/{repo}/contents/{path}")
+    suspend fun getFileContentRaw(
+        @Path("owner") owner: String,
+        @Path("repo") repo: String,
+        @Path("path", encoded = true) path: String,
+        @Query("ref") ref: String? = null
+    ): Response<ResponseBody>
 
     @PUT("repos/{owner}/{repo}/contents/{path}")
     suspend fun putFileContent(

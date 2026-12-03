@@ -47,7 +47,7 @@ class AppetizeTokenStore(context: Context) {
  */
 object AppetizePreview {
 
-    private const val UPLOAD_ENDPOINT = "https://api.appetize.io/v2/apps"
+    private const val UPLOAD_ENDPOINT = "https://api.appetize.io/v1/apps"
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -92,7 +92,7 @@ object AppetizePreview {
 
                 val request = Request.Builder()
                     .url(UPLOAD_ENDPOINT)
-                    .header("Authorization", "Bearer $cleanToken")
+                    .header("X-API-KEY", cleanToken)
                     .post(multipart)
                     .build()
 

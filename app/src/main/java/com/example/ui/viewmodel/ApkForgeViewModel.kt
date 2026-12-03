@@ -9,6 +9,7 @@ import com.example.data.generator.LocalApkBuildResult
 import com.example.data.generator.RemoteBuildServerKit
 import com.example.data.generator.WebBundlePreparer
 import com.example.data.local.AppDatabase
+import com.example.data.local.BuildNotifier
 import com.example.data.local.BuildRecordEntity
 import com.example.data.local.LocalAccountProfile
 import com.example.data.local.SettingsDataStore
@@ -751,7 +752,24 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
             _isLoadingRuns.value = true
             _runsError.value = null
             repository.fetchWorkflowRuns(_githubToken.value, repo)
-                .onSuccess { _workflowRuns.value = it }
+                .onSuccess { runs ->
+                    _workflowRuns.value = runs
+                    // Reconcile local records + notify on completion.
+                    // Polling-based only (auto-poll or manual refresh);
+                    // no background WorkManager polling.
+                    runCatching {
+                        repository.reconcileBuildRecords(repo, runs)
+                    }.onSuccess { transitions ->
+                        val app = getApplication<Application>()
+                        transitions.forEach { t ->
+                            BuildNotifier.notifyBuildFinished(app, t.appName, t.success)
+                            _uiMessages.emit(
+                                if (t.success) "${t.appName} build succeeded"
+                                else "${t.appName} build failed"
+                            )
+                        }
+                    }
+                }
                 .onFailure { _runsError.value = it.localizedMessage ?: "Failed to load builds" }
             _isLoadingRuns.value = false
         }

@@ -30,7 +30,10 @@ import com.example.data.model.SourceType
 import com.example.data.model.UpdateRefRequest
 import com.example.data.model.WorkflowJob
 import com.example.data.model.WorkflowRun
+import com.example.data.remote.GeminiBuildDoctor
+import com.example.data.model.SigningMode
 import com.example.data.remote.GitHubClientProvider
+import com.example.data.remote.GitHubSecrets
 import com.example.data.remote.RemoteBuildServerClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -147,6 +150,7 @@ class ApkForgeRepository(
                 permissionsSummary = config.activePermissionLabels.joinToString(", "),
                 targetRepoFullName = repoFullName,
                 releaseTag = config.releaseTag,
+                buildTarget = config.buildTarget.name,
                 configJson = SettingsDataStore.encodeConfigJson(config)
             )
         )
@@ -401,6 +405,39 @@ class ApkForgeRepository(
             val (owner, repo) = splitRepo(targetRepo.fullName)
             val branch = targetRepo.defaultBranch
 
+            // CUSTOM_KEYSTORE: upload signing material as Actions secrets.
+            // The .jks is never committed to the repo. GITHUB_SECRETS mode
+            // means the user manages secrets themselves; AUTO needs none.
+            if (config.signingMode == SigningMode.CUSTOM_KEYSTORE) {
+                logs += "Uploading signing secrets to $owner/$repo..."
+                val keystoreBytes = runCatching {
+                    require(config.keystoreUriString.isNotBlank()) {
+                        "No keystore file attached. Pick your .jks file in Studio first."
+                    }
+                    context.contentResolver
+                        .openInputStream(Uri.parse(config.keystoreUriString))
+                        ?.use { it.readBytes() }
+                        ?: error("Could not read the attached keystore file.")
+                }.getOrElse { e ->
+                    error("Signing setup failed: ${e.localizedMessage}")
+                }
+                GitHubSecrets.uploadSigningSecrets(
+                    token = token,
+                    owner = owner,
+                    repo = repo,
+                    keystoreBytes = keystoreBytes,
+                    storePassword = config.keystoreStorePass,
+                    keyAlias = config.keystoreAlias,
+                    keyPassword = config.keystoreKeyPass,
+                    onStatus = { logs += it }
+                ).onFailure { e ->
+                    error(
+                        "Could not upload signing secrets, build not started: " +
+                            (e.localizedMessage ?: "unknown error")
+                    )
+                }
+            }
+
             var branchRefResp = api.getBranchRef(owner, repo, branch)
             if (!branchRefResp.isSuccessful) {
                 logs += "Initializing branch '$branch'..."
@@ -496,7 +533,29 @@ class ApkForgeRepository(
                 request = UpdateRefRequest(sha = commit.sha, force = false)
             )
 
-            recordGitHubBuildTriggered(config, targetRepo.fullName)
+            val recordId = recordGitHubBuildTriggered(config, targetRepo.fullName)
+
+            // Best-effort: attach the workflow run ID so later polling can
+            // reconcile this record's status. The run may take a few
+            // seconds to appear; reconciliation also matches by repo/time.
+            runCatching {
+                repeat(3) { attempt ->
+                    delay(if (attempt == 0) 3000 else 4000)
+                    val runs = api.getWorkflowRuns(owner, repo).workflowRuns
+                    val run = runs.firstOrNull { it.headBranch == branch }
+                        ?: runs.firstOrNull()
+                    if (run != null) {
+                        buildRecordDao.updateBuildStatus(
+                            id = recordId,
+                            status = "TRIGGERED",
+                            runId = run.id,
+                            errorMessage = null
+                        )
+                        logs += "Tracking workflow run #${run.runNumber} (id ${run.id})."
+                        return@runCatching
+                    }
+                }
+            }
 
             logs += "Atomic commit ${commit.sha.take(7)} pushed to '$branch'!"
             logs += "1 GitHub Actions build triggered -> Release '${config.releaseTag}-b*'."
@@ -547,6 +606,164 @@ class ApkForgeRepository(
             setAllowedOverRoaming(true)
         }
         dm.enqueue(request)
+    }
+
+
+    /**
+     * Fetch one text file from a repo (raw contents API) for the AI Build
+     * Doctor. Fails for missing files and files over the doctor's size cap,
+     * so oversized files are never sent to Gemini or patched blind.
+     */
+    suspend fun fetchRepoTextFile(
+        token: String,
+        repoFullName: String,
+        path: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(GeminiBuildDoctor.isSafePatchPath(path)) {
+                "Refusing to fetch unsafe path: $path"
+            }
+            val (owner, repo) = splitRepo(repoFullName)
+            val api = GitHubClientProvider.createService(token)
+            val response = api.getFileContentRaw(owner, repo, path)
+            if (!response.isSuccessful) {
+                error("Could not fetch $path (HTTP ${response.code()})")
+            }
+            val text = response.body()?.use { it.string() }.orEmpty()
+            if (text.length > GeminiBuildDoctor.MAX_SOURCE_FILE_CHARS) {
+                error("$path is too large for AI patching (${text.length} chars)")
+            }
+            text
+        }
+    }
+
+    /**
+     * Push AI-proposed source patches to the builder repo as one atomic
+     * commit on top of the current branch head (existing tree preserved).
+     * The generated builder workflow triggers on push, so this commit
+     * re-runs the build with the fix. Returns the new commit SHA.
+     */
+    suspend fun applySourcePatchesAndRetrigger(
+        token: String,
+        repoFullName: String,
+        patches: List<GeminiBuildDoctor.SourcePatch>
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(patches.isNotEmpty()) { "No patches to apply" }
+            require(patches.size <= GeminiBuildDoctor.MAX_PATCH_FILES) {
+                "Too many patch files (${patches.size})"
+            }
+            patches.forEach { patch ->
+                require(GeminiBuildDoctor.isSafePatchPath(patch.path)) {
+                    "Refusing to patch unsafe path: ${patch.path}"
+                }
+                require(patch.newContent.isNotBlank()) {
+                    "Patch for ${patch.path} is empty"
+                }
+            }
+
+            val (owner, repo) = splitRepo(repoFullName)
+            val api = GitHubClientProvider.createService(token)
+            val branch = api.getRepo(owner, repo).defaultBranch
+            val headSha = api.getBranchRef(owner, repo, branch)
+                .body()?.refObject?.sha
+                ?: error("Could not resolve branch '$branch' HEAD SHA")
+            val headCommit = api.getGitCommit(owner, repo, headSha)
+
+            val treeEntries = patches.distinctBy { it.path }.map { patch ->
+                val blob = api.createBlob(
+                    owner = owner,
+                    repo = repo,
+                    request = CreateBlobRequest(
+                        content = Base64.encodeToString(
+                            patch.newContent.toByteArray(Charsets.UTF_8),
+                            Base64.NO_WRAP
+                        ),
+                        encoding = "base64"
+                    )
+                )
+                GitTreeEntry(path = patch.path, sha = blob.sha)
+            }
+
+            val tree = api.createTree(
+                owner = owner,
+                repo = repo,
+                request = CreateTreeRequest(
+                    baseTree = headCommit.tree.sha,
+                    tree = treeEntries
+                )
+            )
+            val commit = api.createCommit(
+                owner = owner,
+                repo = repo,
+                request = CreateCommitRequest(
+                    message = "XD AI Studio: AI auto-fix " +
+                        patches.joinToString(", ") { it.path },
+                    tree = tree.sha,
+                    parents = listOf(headSha)
+                )
+            )
+            api.updateBranchRef(
+                owner = owner,
+                repo = repo,
+                branch = branch,
+                request = UpdateRefRequest(sha = commit.sha, force = false)
+            )
+            commit.sha
+        }
+    }
+
+    /** A build record that just reached a final state during polling. */
+    data class BuildTransition(val appName: String, val success: Boolean)
+
+    /**
+     * Reconcile local TRIGGERED cloud records for [repoFullName] against
+     * actual workflow runs. Records match by stored run ID, or (when the
+     * ID was never captured) by the newest run on the repo created around
+     * the record time. Returns records that just finished, for
+     * notifications. Records with no matching finished run stay TRIGGERED.
+     */
+    suspend fun reconcileBuildRecords(
+        repoFullName: String,
+        runs: List<WorkflowRun>
+    ): List<BuildTransition> {
+        if (runs.isEmpty()) return emptyList()
+        val transitions = mutableListOf<BuildTransition>()
+        val pending = buildRecordDao.triggeredCloudBuilds()
+            .filter { it.targetRepoFullName.equals(repoFullName, ignoreCase = true) }
+        for (record in pending) {
+            val run = if (record.githubRunId != 0L) {
+                runs.firstOrNull { it.id == record.githubRunId }
+            } else {
+                runs.firstOrNull()
+            } ?: continue
+            val conclusion = run.conclusion?.lowercase()
+            val newStatus = when (conclusion) {
+                "success" -> "SUCCESS"
+                "failure", "cancelled", "timed_out", "action_required" -> "FAILED"
+                else -> null // still queued/running
+            }
+            if (newStatus == null) {
+                if (record.githubRunId == 0L) {
+                    buildRecordDao.updateBuildStatus(
+                        record.id, "TRIGGERED", run.id, record.errorMessage
+                    )
+                }
+                continue
+            }
+            buildRecordDao.updateBuildStatus(
+                id = record.id,
+                status = newStatus,
+                runId = run.id,
+                errorMessage = if (newStatus == "FAILED") {
+                    "Workflow run #${run.runNumber} concluded: $conclusion"
+                } else {
+                    null
+                }
+            )
+            transitions += BuildTransition(record.appName, newStatus == "SUCCESS")
+        }
+        return transitions
     }
 
     private fun splitRepo(fullName: String): Pair<String, String> {
