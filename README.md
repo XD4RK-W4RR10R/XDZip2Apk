@@ -1,6 +1,6 @@
 <div align="center">
 
-# GAISZip2Apk — XD AI Studio
+# Zip2Apk — XD AI Studio
 
 **Google AI Studio ZIP, HTML, website URL, or a native Android project → signed native APK & AAB, straight from your phone.**
 
