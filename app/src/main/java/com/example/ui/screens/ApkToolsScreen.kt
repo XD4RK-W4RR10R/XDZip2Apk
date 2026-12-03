@@ -1,11 +1,15 @@
 package com.example.ui.screens
 
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
+import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -20,8 +24,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Close
@@ -31,9 +36,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,19 +54,36 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.data.generator.ApkSigner
+import com.example.data.generator.OnDeviceApkBuilder
+import com.example.data.local.SettingsDataStore
+import com.example.data.remote.RemoteBuildServerClient
 import com.example.ui.components.formatFileSize
 import com.example.ui.theme.ForgeEmerald
 import com.example.ui.theme.JetBrainsMonoFamily
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
+import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
+/** A launcher-icon PNG entry found inside an APK, with its pixel size. */
+data class LauncherIconEntry(
+    val entryName: String,
+    val widthPx: Int,
+    val heightPx: Int
+)
 
 /**
  * Result of inspecting a picked .apk / .aab file.
- * Only facts read from the file itself — no renaming or re-iconing is done.
+ * Only facts read from the file itself.
  */
 data class ApkInspection(
     val fileName: String,
@@ -73,46 +98,189 @@ data class ApkInspection(
     val permissions: List<String> = emptyList(),
     val signerSha256: String? = null,
     val zipSummary: List<String> = emptyList(),
+    val sizeBreakdown: List<String> = emptyList(),
+    val largestEntries: List<String> = emptyList(),
+    val assetEntryCount: Int = 0,
+    val launcherIcons: List<LauncherIconEntry> = emptyList(),
     val errorMessage: String? = null
 )
 
+private data class SigningIdentityInfo(
+    val subject: String,
+    val sha256Fingerprint: String,
+    val certificatePem: String
+)
+
 /**
- * APK / AAB inspector dialog.
+ * APK / AAB tools dialog.
  *
- * Pick a file and see what is really inside it: package, version, SDK levels,
- * permissions and the signing certificate fingerprint for APKs; module and
- * entry summary for AABs. It only reads the file — it does not modify,
- * rename, re-sign or convert it.
+ * Inspect a file (package, version, SDK levels, permissions, signer, size
+ * breakdown), extract its assets, re-sign it with the persistent XD AI Studio
+ * signing identity, replace its launcher-icon PNGs, or rename its app label
+ * (when the label lives in the manifest string pool) and re-sign — all
+ * on-device. AAB to APK conversion runs on the user's own Linux build
+ * server when one is configured in Studio; otherwise a ready bundletool
+ * GitHub Actions workflow can be shared as a fallback.
  */
 @Composable
 fun ApkToolsDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var inspection by remember { mutableStateOf<ApkInspection?>(null) }
+    var pickedUri by remember { mutableStateOf<Uri?>(null) }
+    var pickedIconUri by remember { mutableStateOf<Uri?>(null) }
     var isLoading by remember { mutableStateOf(false) }
+    var isWorking by remember { mutableStateOf(false) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+    var signingIdentity by remember { mutableStateOf<SigningIdentityInfo?>(null) }
+    var renameLabel by remember { mutableStateOf("") }
+    var pendingRenameOldLabel by remember { mutableStateOf<String?>(null) }
+    var pendingRenameNewLabel by remember { mutableStateOf<String?>(null) }
+    val settingsStore = remember { SettingsDataStore(context) }
+    val buildServerUrl by settingsStore.customBuildServerUrl.collectAsState(initial = "")
+    val buildServerKey by settingsStore.customBuildServerKey.collectAsState(initial = "")
+
+    LaunchedEffect(Unit) {
+        signingIdentity = withContext(Dispatchers.IO) {
+            runCatching { loadSigningIdentity(context) }.getOrNull()
+        }
+    }
+
+    fun runTool(work: suspend () -> String) {
+        if (isWorking) return
+        isWorking = true
+        statusMessage = null
+        scope.launch {
+            statusMessage = try {
+                withContext(Dispatchers.IO) { work() }
+            } catch (e: Exception) {
+                "Failed: ${e.localizedMessage ?: e.javaClass.simpleName}"
+            }
+            isWorking = false
+        }
+    }
 
     val pickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
+            pickedUri = uri
             isLoading = true
             inspection = null
+            statusMessage = null
             scope.launch {
-                inspection = withContext(Dispatchers.IO) {
+                val result = withContext(Dispatchers.IO) {
                     inspectApkOrAab(context, uri)
                 }
+                inspection = result
+                renameLabel = result.appLabel ?: ""
                 isLoading = false
             }
         }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
+    val extractAssetsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        val source = pickedUri
+        if (uri != null && source != null) {
+            runTool {
+                val count = extractAssetsToZip(context, source, uri)
+                "Extracted $count asset file(s) to the ZIP you chose."
+            }
+        }
+    }
+
+    val resignLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")
+    ) { uri ->
+        val source = pickedUri
+        if (uri != null && source != null) {
+            runTool {
+                val raw = readAllBytes(context, source)
+                val resigned = OnDeviceApkBuilder.resignApkWithPersistentKey(context, raw)
+                writeAllBytes(context, uri, resigned)
+                "Re-signed APK saved (${formatFileSize(resigned.size.toLong())}). " +
+                    "It now has the XD AI Studio signer, so it will not update an install signed with the original key."
+            }
+        }
+    }
+
+    val iconSaveLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")
+    ) { uri ->
+        val source = pickedUri
+        val iconUri = pickedIconUri
+        val icons = inspection?.launcherIcons.orEmpty()
+        if (uri != null && source != null && iconUri != null) {
+            runTool {
+                val replaced = replaceLauncherIconAndResign(context, source, iconUri, icons)
+                writeAllBytes(context, uri, replaced)
+                "Launcher icon replaced in ${icons.size} entr${if (icons.size == 1) "y" else "ies"} and APK re-signed " +
+                    "(${formatFileSize(replaced.size.toLong())}). Adaptive-icon (vector/XML) apps may still show their vector icon."
+            }
+        }
+    }
+
+    val iconPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            pickedIconUri = uri
+            val base = inspection?.fileName?.substringBeforeLast('.') ?: "app"
+            iconSaveLauncher.launch("$base-new-icon.apk")
+        }
+    }
+
+    val renameLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")
+    ) { uri ->
+        val source = pickedUri
+        val oldLabel = pendingRenameOldLabel
+        val newLabel = pendingRenameNewLabel
+        if (uri != null && source != null && oldLabel != null && newLabel != null) {
+            runTool {
+                val raw = readAllBytes(context, source)
+                val renamed = OnDeviceApkBuilder.renameApkLabelAndResign(
+                    context, raw, oldLabel, newLabel
+                )
+                writeAllBytes(context, uri, renamed)
+                "Renamed to \"$newLabel\" and re-signed (${formatFileSize(renamed.size.toLong())}). " +
+                    "It now has the XD AI Studio signer, so it will not update an install signed with the original key."
+            }
+        }
+    }
+
+    val certExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        val identity = signingIdentity
+        if (uri != null && identity != null) {
+            runTool {
+                writeAllBytes(context, uri, identity.certificatePem.toByteArray(Charsets.UTF_8))
+                "Signing certificate (PEM) exported. This is the public certificate only — the private key never leaves the app."
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 24.dp)
         ) {
-            Column(modifier = Modifier.padding(18.dp)) {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 680.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -120,17 +288,17 @@ fun ApkToolsDialog(onDismiss: () -> Unit) {
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "APK / AAB Inspector",
+                            text = "APK / AAB Tools",
                             style = MaterialTheme.typography.titleLarge
                         )
                         Text(
-                            text = "Read package, version, permissions and signer from a file",
+                            text = "Inspect, extract assets, re-sign, re-icon and rename — on-device",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close inspector")
+                        Icon(Icons.Rounded.Close, contentDescription = "Close APK tools")
                     }
                 }
 
@@ -163,8 +331,8 @@ fun ApkToolsDialog(onDismiss: () -> Unit) {
 
                     inspection == null -> {
                         Text(
-                            text = "No file picked yet. The inspector only reads the file — " +
-                                "it does not rename, re-icon, re-sign or convert it.",
+                            text = "No file picked yet. Pick an APK to inspect it, see its size " +
+                                "breakdown, extract assets, re-sign it, or replace its launcher icon.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -172,85 +340,279 @@ fun ApkToolsDialog(onDismiss: () -> Unit) {
 
                     else -> {
                         val result = inspection!!
-                        LazyColumn(
-                            modifier = Modifier.heightIn(max = 420.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            item { InspectionRow("File", result.fileName) }
-                            item { InspectionRow("Type", result.fileType) }
-                            if (result.fileSizeBytes > 0L) {
-                                item { InspectionRow("Size", formatFileSize(result.fileSizeBytes)) }
-                            }
-                            result.appLabel?.let { item { InspectionRow("App label", it) } }
-                            result.packageName?.let { item { InspectionRow("Package", it, mono = true) } }
-                            result.versionName?.let { item { InspectionRow("Version name", it) } }
-                            result.versionCode?.let { item { InspectionRow("Version code", it.toString()) } }
-                            result.minSdk?.let { item { InspectionRow("Min SDK", it.toString()) } }
-                            result.targetSdk?.let { item { InspectionRow("Target SDK", it.toString()) } }
-                            result.signerSha256?.let {
-                                item { InspectionRow("Signer SHA-256", it, mono = true) }
-                            }
+                        InspectionRow("File", result.fileName)
+                        InspectionRow("Type", result.fileType)
+                        if (result.fileSizeBytes > 0L) {
+                            InspectionRow("Size", formatFileSize(result.fileSizeBytes))
+                        }
+                        result.appLabel?.let { InspectionRow("App label", it) }
+                        result.packageName?.let { InspectionRow("Package", it, mono = true) }
+                        result.versionName?.let { InspectionRow("Version name", it) }
+                        result.versionCode?.let { InspectionRow("Version code", it.toString()) }
+                        result.minSdk?.let { InspectionRow("Min SDK", it.toString()) }
+                        result.targetSdk?.let { InspectionRow("Target SDK", it.toString()) }
+                        result.signerSha256?.let { InspectionRow("Signer SHA-256", it, mono = true) }
 
-                            if (result.zipSummary.isNotEmpty()) {
-                                item {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = "Bundle contents",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = ForgeEmerald,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                                result.zipSummary.forEach { line ->
-                                    item {
-                                        Text(
-                                            text = "• $line",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontFamily = JetBrainsMonoFamily
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (result.permissions.isNotEmpty()) {
-                                item {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = "Permissions (${result.permissions.size})",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = ForgeEmerald,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                                result.permissions.forEach { permission ->
-                                    item {
-                                        Text(
-                                            text = "• $permission",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontFamily = JetBrainsMonoFamily
-                                        )
-                                    }
-                                }
-                            }
-
-                            result.errorMessage?.let { message ->
-                                item {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.errorContainer,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            text = message,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onErrorContainer,
-                                            modifier = Modifier.padding(10.dp)
-                                        )
-                                    }
-                                }
+                        if (result.sizeBreakdown.isNotEmpty()) {
+                            SectionTitle("Size breakdown (compressed)")
+                            result.sizeBreakdown.forEach { line -> MonoLine(line) }
+                        }
+                        if (result.largestEntries.isNotEmpty()) {
+                            SectionTitle("Largest entries")
+                            result.largestEntries.forEach { line -> MonoLine(line) }
+                        }
+                        if (result.zipSummary.isNotEmpty()) {
+                            SectionTitle("Bundle contents")
+                            result.zipSummary.forEach { line -> MonoLine("• $line") }
+                        }
+                        if (result.permissions.isNotEmpty()) {
+                            SectionTitle("Permissions (${result.permissions.size})")
+                            result.permissions.forEach { permission -> MonoLine("• $permission") }
+                        }
+                        result.errorMessage?.let { message ->
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(10.dp)
+                                )
                             }
                         }
+
+                        if (result.fileType == "APK" && result.errorMessage == null) {
+                            SectionTitle("Tools")
+                            OutlinedButton(
+                                onClick = {
+                                    val base = result.fileName.substringBeforeLast('.')
+                                    extractAssetsLauncher.launch("$base-assets.zip")
+                                },
+                                enabled = !isWorking && result.assetEntryCount > 0,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("apk_tools_extract_assets_button")
+                            ) {
+                                Text(
+                                    if (result.assetEntryCount > 0) {
+                                        "Extract assets/ to ZIP (${result.assetEntryCount} files)"
+                                    } else {
+                                        "Extract assets/ to ZIP (no assets in this APK)"
+                                    }
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    val base = result.fileName.substringBeforeLast('.')
+                                    resignLauncher.launch("$base-resigned.apk")
+                                },
+                                enabled = !isWorking,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("apk_tools_resign_button")
+                            ) {
+                                Text("Re-sign with XD AI Studio key")
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = { iconPickerLauncher.launch(arrayOf("image/*")) },
+                                enabled = !isWorking && result.launcherIcons.isNotEmpty(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("apk_tools_replace_icon_button")
+                            ) {
+                                Text(
+                                    if (result.launcherIcons.isNotEmpty()) {
+                                        "Replace launcher icon + re-sign (${result.launcherIcons.size} PNG entries)"
+                                    } else {
+                                        "Replace launcher icon (no ic_launcher PNG entries)"
+                                    }
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+                            OutlinedTextField(
+                                value = renameLabel,
+                                onValueChange = { renameLabel = it },
+                                label = { Text("New app label") },
+                                singleLine = true,
+                                enabled = !isWorking && result.appLabel != null,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("apk_tools_rename_label_input")
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    pendingRenameOldLabel = result.appLabel
+                                    pendingRenameNewLabel = renameLabel.trim()
+                                    val base = result.fileName.substringBeforeLast('.')
+                                    renameLauncher.launch("$base-renamed.apk")
+                                },
+                                enabled = !isWorking && result.appLabel != null &&
+                                    renameLabel.isNotBlank() &&
+                                    renameLabel.trim() != result.appLabel,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("apk_tools_rename_button")
+                            ) {
+                                Text("Rename app label + re-sign")
+                            }
+                            Text(
+                                text = "Rename works when the label text is stored in the binary " +
+                                    "AndroidManifest.xml. If the label comes from resources " +
+                                    "(resources.arsc, the common @string/app_name case), rename is " +
+                                    "not supported for that APK and no file is produced.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                            Text(
+                                text = "Icon replacement rewrites ic_launcher*.png entries only. " +
+                                    "Adaptive-icon (vector/XML) apps may keep showing their vector icon, " +
+                                    "and re-signed APKs will not update installs signed with the original key.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                        }
+
+                        if (result.fileType == "AAB") {
+                            SectionTitle("AAB tools")
+                            Text(
+                                text = "AAB → APK conversion needs Google's bundletool, so it runs on " +
+                                    "your own Linux build server (the same one used for native builds), " +
+                                    "or via the ready GitHub Actions workflow below.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            if (buildServerUrl.isBlank()) {
+                                Text(
+                                    text = "Set your own Linux build server in Studio to convert " +
+                                        "AAB→APK here, or share the workflow below.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                Button(
+                                    onClick = {
+                                        val source = pickedUri
+                                        if (source != null) {
+                                            runTool {
+                                                val aabBytes = readAllBytes(context, source)
+                                                val converted = RemoteBuildServerClient.convertAabOnServer(
+                                                    context = context,
+                                                    serverUrl = buildServerUrl,
+                                                    apiKey = buildServerKey,
+                                                    aabBytes = aabBytes,
+                                                    originalFileName = result.fileName,
+                                                    onStatus = { message -> statusMessage = message }
+                                                )
+                                                converted.fold(
+                                                    onSuccess = { apk ->
+                                                        "Converted AAB to APK on your server: ${apk.fileName} " +
+                                                            "(${formatFileSize(apk.fileSizeBytes)}) — ${apk.savedLocationLabel}" +
+                                                            if (apk.warnings.isEmpty()) "" else
+                                                                "\n" + apk.warnings.joinToString("\n")
+                                                    },
+                                                    onFailure = { error ->
+                                                        "AAB→APK conversion failed: " +
+                                                            (error.localizedMessage ?: error.javaClass.simpleName)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    },
+                                    enabled = !isWorking && pickedUri != null,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("apk_tools_convert_aab_server_button")
+                                ) {
+                                    Text("Convert AAB to APK on my server")
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = { shareBundletoolWorkflow(context) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("apk_tools_share_bundletool_workflow_button")
+                            ) {
+                                Text("Share bundletool AAB→APK workflow (YAML)")
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Persistent signing identity card
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = "XD AI Studio signing identity",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = ForgeEmerald,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        val identity = signingIdentity
+                        if (identity == null) {
+                            Text(
+                                text = "Loading persistent signing certificate…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            InspectionRow("Subject", identity.subject, mono = true)
+                            InspectionRow("SHA-256", identity.sha256Fingerprint, mono = true)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = { certExportLauncher.launch("xd-ai-studio-certificate.pem") },
+                                enabled = !isWorking,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("apk_tools_export_cert_button")
+                            ) {
+                                Text("Export certificate (PEM)")
+                            }
+                        }
+                    }
+                }
+
+                if (isWorking) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Working…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                statusMessage?.let { message ->
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(10.dp)
+                        )
                     }
                 }
 
@@ -268,9 +630,33 @@ fun ApkToolsDialog(onDismiss: () -> Unit) {
 }
 
 @Composable
+private fun SectionTitle(text: String) {
+    Spacer(modifier = Modifier.height(10.dp))
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleSmall,
+        color = ForgeEmerald,
+        fontWeight = FontWeight.SemiBold
+    )
+    Spacer(modifier = Modifier.height(4.dp))
+}
+
+@Composable
+private fun MonoLine(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        fontFamily = JetBrainsMonoFamily,
+        modifier = Modifier.padding(vertical = 1.dp)
+    )
+}
+
+@Composable
 private fun InspectionRow(label: String, value: String, mono: Boolean = false) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
@@ -305,6 +691,122 @@ fun inspectApkOrAab(context: Context, uri: Uri): ApkInspection {
             errorMessage = "Pick an .apk or .aab file to inspect it."
         )
     }
+}
+
+private data class ZipEntryInfo(
+    val name: String,
+    val compressedSize: Long,
+    val uncompressedSize: Long
+)
+
+private fun readZipEntries(file: File): List<ZipEntryInfo> {
+    val entries = mutableListOf<ZipEntryInfo>()
+    ZipFile(file).use { zip ->
+        val enumeration = zip.entries()
+        while (enumeration.hasMoreElements() && entries.size < MAX_ZIP_ENTRIES_SCANNED) {
+            val entry = enumeration.nextElement()
+            if (!entry.isDirectory) {
+                entries += ZipEntryInfo(
+                    name = entry.name,
+                    compressedSize = entry.compressedSize.coerceAtLeast(0L),
+                    uncompressedSize = entry.size.coerceAtLeast(0L)
+                )
+            }
+        }
+    }
+    return entries
+}
+
+private fun sizeCategoryOf(entryName: String): String {
+    val name = entryName.trimStart('/')
+    // AAB entries are module-prefixed (base/dex/..., base/lib/<abi>/...).
+    val unprefixed = if (name.contains("/dex/") || name.contains("/lib/") ||
+        name.contains("/assets/") || name.contains("/res/")
+    ) {
+        name.substringAfter('/')
+    } else {
+        name
+    }
+    return when {
+        name.startsWith("META-INF/") -> "META-INF (signing)"
+        unprefixed.endsWith(".dex") && !unprefixed.contains('/') -> "DEX code"
+        unprefixed.startsWith("dex/") && unprefixed.endsWith(".dex") -> "DEX code"
+        unprefixed.startsWith("lib/") -> {
+            val abi = unprefixed.removePrefix("lib/").substringBefore('/')
+            if (abi.isNotBlank()) "Native libs ($abi)" else "Native libs"
+        }
+        unprefixed.startsWith("assets/") -> "Assets"
+        unprefixed.startsWith("res/") || name == "resources.arsc" -> "Resources (res/ + arsc)"
+        else -> "Other"
+    }
+}
+
+private fun buildSizeBreakdown(entries: List<ZipEntryInfo>): Pair<List<String>, List<String>> {
+    if (entries.isEmpty()) return emptyList<String>() to emptyList()
+    val totalCompressed = entries.sumOf { it.compressedSize }.coerceAtLeast(1L)
+    val byCategory = entries
+        .groupBy { sizeCategoryOf(it.name) }
+        .mapValues { (_, list) -> list.sumOf { it.compressedSize } }
+        .entries
+        .sortedByDescending { it.value }
+    val breakdown = byCategory.map { (category, bytes) ->
+        val percent = bytes * 100.0 / totalCompressed
+        "• $category: ${formatFileSize(bytes)} (${String.format(Locale.US, "%.1f", percent)}%)"
+    }
+    val largest = entries
+        .sortedByDescending { it.compressedSize }
+        .take(5)
+        .map { entry ->
+            val percent = entry.compressedSize * 100.0 / totalCompressed
+            "• ${entry.name}: ${formatFileSize(entry.compressedSize)} " +
+                "(${String.format(Locale.US, "%.1f", percent)}%)"
+        }
+    return breakdown to largest
+}
+
+private val LAUNCHER_ICON_REGEX = Regex("(?i)(^|/)ic_launcher[^/]*\\.png$")
+
+private fun findLauncherIcons(file: File, entries: List<ZipEntryInfo>): List<LauncherIconEntry> {
+    val iconNames = entries.map { it.name }.filter { LAUNCHER_ICON_REGEX.containsMatchIn(it) }
+    if (iconNames.isEmpty()) return emptyList()
+    val result = mutableListOf<LauncherIconEntry>()
+    runCatching {
+        ZipFile(file).use { zip ->
+            for (name in iconNames) {
+                val entry = zip.getEntry(name) ?: continue
+                val header = ByteArray(24)
+                var read = 0
+                zip.getInputStream(entry).use { input ->
+                    while (read < header.size) {
+                        val n = input.read(header, read, header.size - read)
+                        if (n < 0) break
+                        read += n
+                    }
+                }
+                val (width, height) = parsePngSize(header, read)
+                result += LauncherIconEntry(name, width, height)
+            }
+        }
+    }
+    return result
+}
+
+/** Parses width/height from a PNG IHDR chunk; defaults to 192x192. */
+private fun parsePngSize(header: ByteArray, length: Int): Pair<Int, Int> {
+    // PNG signature (8) + IHDR length (4) + "IHDR" (4) + width (4 BE) + height (4 BE)
+    if (length < 24) return 192 to 192
+    val signature = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+    for (i in signature.indices) {
+        if (header[i] != signature[i]) return 192 to 192
+    }
+    fun beInt(offset: Int): Int =
+        ((header[offset].toInt() and 0xFF) shl 24) or
+            ((header[offset + 1].toInt() and 0xFF) shl 16) or
+            ((header[offset + 2].toInt() and 0xFF) shl 8) or
+            (header[offset + 3].toInt() and 0xFF)
+    val width = beInt(16)
+    val height = beInt(20)
+    return if (width in 1..4096 && height in 1..4096) width to height else 192 to 192
 }
 
 @Suppress("DEPRECATION")
@@ -356,6 +858,9 @@ private fun inspectApk(
             packageInfo.versionCode.toLong()
         }
 
+        val entries = runCatching { readZipEntries(tempFile) }.getOrDefault(emptyList())
+        val (breakdown, largest) = buildSizeBreakdown(entries)
+
         ApkInspection(
             fileName = fileName,
             fileSizeBytes = if (displaySize > 0L) displaySize else copiedBytes,
@@ -367,7 +872,11 @@ private fun inspectApk(
             minSdk = appInfo?.minSdkVersion,
             targetSdk = appInfo?.targetSdkVersion,
             permissions = packageInfo.requestedPermissions?.toList().orEmpty().sorted(),
-            signerSha256 = signerSha256Fingerprint(packageInfo)
+            signerSha256 = signerSha256Fingerprint(packageInfo),
+            sizeBreakdown = breakdown,
+            largestEntries = largest,
+            assetEntryCount = entries.count { it.name.startsWith("assets/") },
+            launcherIcons = findLauncherIcons(tempFile, entries)
         )
     } catch (e: Exception) {
         ApkInspection(
@@ -395,7 +904,11 @@ private fun signerSha256Fingerprint(packageInfo: PackageInfo): String? {
         packageInfo.signatures?.firstOrNull()?.toByteArray()
     }
     if (certBytes == null || certBytes.isEmpty()) return null
-    val digest = MessageDigest.getInstance("SHA-256").digest(certBytes)
+    return sha256Fingerprint(certBytes)
+}
+
+private fun sha256Fingerprint(bytes: ByteArray): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
     return digest.joinToString(":") { byte -> "%02X".format(byte) }
 }
 
@@ -405,8 +918,23 @@ private fun inspectAab(
     fileName: String,
     displaySize: Long
 ): ApkInspection {
+    var tempFile: File? = null
     return try {
-        var entryCount = 0
+        tempFile = File.createTempFile("inspect-", ".aab", context.cacheDir)
+        val copiedBytes = context.contentResolver.openInputStream(uri)?.use { input ->
+            tempFile.outputStream().use { output -> input.copyTo(output) }
+        } ?: throw IllegalStateException("Could not open the picked file.")
+
+        val entries = readZipEntries(tempFile)
+        if (entries.isEmpty()) {
+            return ApkInspection(
+                fileName = fileName,
+                fileSizeBytes = if (displaySize > 0L) displaySize else copiedBytes,
+                fileType = "AAB",
+                errorMessage = "No entries found — this does not look like a valid AAB bundle."
+            )
+        }
+
         var totalUncompressed = 0L
         var hasBaseManifest = false
         var hasBundleConfig = false
@@ -416,52 +944,32 @@ private fun inspectAab(
         val abis = sortedSetOf<String>()
         val signingFiles = mutableListOf<String>()
 
-        val input = context.contentResolver.openInputStream(uri)
-            ?: throw IllegalStateException("Could not open the picked file.")
-        ZipInputStream(input).use { zip ->
-            var entry = zip.nextEntry
-            while (entry != null && entryCount < MAX_ZIP_ENTRIES_SCANNED) {
-                val name = entry.name
-                if (!entry.isDirectory) {
-                    entryCount++
-                    if (entry.size > 0L) totalUncompressed += entry.size
-
-                    val topLevel = name.substringBefore('/')
-                    if (topLevel.isNotBlank() && name.contains('/')) {
-                        modules += topLevel
-                    }
-                    when {
-                        name == "base/manifest/AndroidManifest.xml" -> hasBaseManifest = true
-                        name == "BundleConfig.pb" -> hasBundleConfig = true
-                        name.startsWith("base/dex/") && name.endsWith(".dex") -> dexCount++
-                        name.startsWith("base/lib/") && name.endsWith(".so") -> {
-                            nativeLibCount++
-                            name.removePrefix("base/lib/")
-                                .substringBefore('/')
-                                .takeIf { it.isNotBlank() }
-                                ?.let { abis += it }
-                        }
-                        name.startsWith("META-INF/") &&
-                            (name.endsWith(".SF") || name.endsWith(".RSA") || name.endsWith(".DSA") || name.endsWith(".EC")) ->
-                            signingFiles += name
-                    }
+        for (entry in entries) {
+            val name = entry.name
+            totalUncompressed += entry.uncompressedSize
+            val topLevel = name.substringBefore('/')
+            if (topLevel.isNotBlank() && name.contains('/')) {
+                modules += topLevel
+            }
+            when {
+                name == "base/manifest/AndroidManifest.xml" -> hasBaseManifest = true
+                name == "BundleConfig.pb" -> hasBundleConfig = true
+                name.startsWith("base/dex/") && name.endsWith(".dex") -> dexCount++
+                name.startsWith("base/lib/") && name.endsWith(".so") -> {
+                    nativeLibCount++
+                    name.removePrefix("base/lib/")
+                        .substringBefore('/')
+                        .takeIf { it.isNotBlank() }
+                        ?.let { abis += it }
                 }
-                zip.closeEntry()
-                entry = zip.nextEntry
+                name.startsWith("META-INF/") &&
+                    (name.endsWith(".SF") || name.endsWith(".RSA") || name.endsWith(".DSA") || name.endsWith(".EC")) ->
+                    signingFiles += name
             }
         }
 
-        if (entryCount == 0) {
-            return ApkInspection(
-                fileName = fileName,
-                fileSizeBytes = displaySize,
-                fileType = "AAB",
-                errorMessage = "No entries found — this does not look like a valid AAB bundle."
-            )
-        }
-
         val summary = buildList {
-            add("Entries: $entryCount")
+            add("Entries: ${entries.size}")
             if (totalUncompressed > 0L) {
                 add("Uncompressed size: ${formatFileSize(totalUncompressed)}")
             }
@@ -479,11 +987,15 @@ private fun inspectAab(
             }
         }
 
+        val (breakdown, largest) = buildSizeBreakdown(entries)
+
         ApkInspection(
             fileName = fileName,
-            fileSizeBytes = displaySize,
+            fileSizeBytes = if (displaySize > 0L) displaySize else copiedBytes,
             fileType = "AAB",
-            zipSummary = summary
+            zipSummary = summary,
+            sizeBreakdown = breakdown,
+            largestEntries = largest
         )
     } catch (e: Exception) {
         ApkInspection(
@@ -492,8 +1004,174 @@ private fun inspectAab(
             fileType = "AAB",
             errorMessage = "Could not inspect this AAB: ${e.localizedMessage ?: e.javaClass.simpleName}"
         )
+    } finally {
+        tempFile?.delete()
     }
 }
+
+private fun readAllBytes(context: Context, uri: Uri): ByteArray {
+    return context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        ?: throw IllegalStateException("Could not open the picked file.")
+}
+
+private fun writeAllBytes(context: Context, uri: Uri, bytes: ByteArray) {
+    context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) }
+        ?: throw IllegalStateException("Could not open the destination you chose.")
+}
+
+/** Writes every assets/** entry of the APK into a ZIP at [destination]. Returns file count. */
+private fun extractAssetsToZip(context: Context, source: Uri, destination: Uri): Int {
+    val input = context.contentResolver.openInputStream(source)
+        ?: throw IllegalStateException("Could not open the picked APK.")
+    val output = context.contentResolver.openOutputStream(destination, "wt")
+        ?: throw IllegalStateException("Could not open the destination you chose.")
+    var count = 0
+    input.use { rawInput ->
+        ZipOutputStream(output).use { zipOut ->
+            ZipInputStream(rawInput).use { zipIn ->
+                var entry: ZipEntry? = zipIn.nextEntry
+                while (entry != null) {
+                    val name = entry.name.trimStart('/')
+                    if (!entry.isDirectory && name.startsWith("assets/")) {
+                        val relative = name.removePrefix("assets/")
+                        if (relative.isNotBlank() && !relative.split('/').contains("..")) {
+                            zipOut.putNextEntry(ZipEntry(relative))
+                            zipIn.copyTo(zipOut)
+                            zipOut.closeEntry()
+                            count++
+                        }
+                    }
+                    zipIn.closeEntry()
+                    entry = zipIn.nextEntry
+                }
+            }
+        }
+    }
+    if (count == 0) {
+        throw IllegalStateException("This APK has no assets/ files to extract.")
+    }
+    return count
+}
+
+/**
+ * Scales the picked image to each launcher-icon entry size, replaces those
+ * entries, strips old signatures and re-signs with the persistent identity.
+ */
+private fun replaceLauncherIconAndResign(
+    context: Context,
+    source: Uri,
+    iconUri: Uri,
+    icons: List<LauncherIconEntry>
+): ByteArray {
+    if (icons.isEmpty()) {
+        throw IllegalStateException(
+            "No ic_launcher PNG entries found in this APK — its icon is likely an adaptive " +
+                "vector/XML icon, which cannot be replaced this way. No APK was produced."
+        )
+    }
+    val bitmap = context.contentResolver.openInputStream(iconUri)?.use { input ->
+        BitmapFactory.decodeStream(input)
+    } ?: throw IllegalStateException("Could not decode the image you picked.")
+
+    try {
+        val replacements = icons.associate { icon ->
+            val scaled = Bitmap.createScaledBitmap(bitmap, icon.widthPx, icon.heightPx, true)
+            val png = ByteArrayOutputStream().use { out ->
+                if (!scaled.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                    throw IllegalStateException("Could not encode the new icon as PNG.")
+                }
+                out.toByteArray()
+            }
+            if (scaled !== bitmap) scaled.recycle()
+            icon.entryName to png
+        }
+        val raw = readAllBytes(context, source)
+        return OnDeviceApkBuilder.replaceEntriesAndResignApk(context, raw, replacements)
+    } finally {
+        bitmap.recycle()
+    }
+}
+
+private fun loadSigningIdentity(context: Context): SigningIdentityInfo {
+    val (_, cert) = ApkSigner.loadOrCreatePersistentKeyAndCert(context, "XD AI Studio")
+    val encoded = cert.encoded
+    val base64 = Base64.encodeToString(encoded, Base64.NO_WRAP)
+    val pem = buildString {
+        appendLine("-----BEGIN CERTIFICATE-----")
+        base64.chunked(64).forEach { appendLine(it) }
+        appendLine("-----END CERTIFICATE-----")
+    }
+    return SigningIdentityInfo(
+        subject = cert.subjectX500Principal.name,
+        sha256Fingerprint = sha256Fingerprint(encoded),
+        certificatePem = pem
+    )
+}
+
+private fun shareBundletoolWorkflow(context: Context) {
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, "aab-to-apk.yml — bundletool GitHub Actions workflow")
+        putExtra(Intent.EXTRA_TEXT, BUNDLETOOL_WORKFLOW_YAML)
+    }
+    context.startActivity(Intent.createChooser(intent, "Share AAB→APK workflow YAML"))
+}
+
+private const val BUNDLETOOL_WORKFLOW_YAML = """# AAB to universal APK with bundletool
+# 1. Save this file as .github/workflows/aab-to-apk.yml in your repository.
+# 2. Put your .aab file in the repository root (default name: app.aab).
+# 3. Run the workflow from the Actions tab and download the universal-apk artifact.
+# Note: the universal APK is signed with the debug key unless you add your own
+# signing options to the build-apks command.
+name: AAB to APK (bundletool)
+
+on:
+  workflow_dispatch:
+    inputs:
+      aab_path:
+        description: "Path to the .aab file in this repository"
+        required: true
+        default: "app.aab"
+
+jobs:
+  convert:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Download bundletool
+        run: |
+          BUNDLETOOL_VERSION="1.18.1"
+          curl -L -o bundletool.jar "https://github.com/google/bundletool/releases/download/${'$'}BUNDLETOOL_VERSION/bundletool-all-${'$'}BUNDLETOOL_VERSION.jar"
+          java -jar bundletool.jar version
+
+      - name: Build universal APK set
+        run: |
+          java -jar bundletool.jar build-apks \
+            --bundle="${'$'}{{ inputs.aab_path }}" \
+            --output=app.apks \
+            --mode=universal \
+            --overwrite
+
+      - name: Extract universal.apk
+        run: |
+          mkdir -p out
+          unzip -o app.apks universal.apk -d out
+          ls -lh out/
+
+      - name: Upload universal APK
+        uses: actions/upload-artifact@v6
+        with:
+          name: universal-apk
+          path: out/universal.apk
+"""
 
 private fun queryDisplayNameAndSize(context: Context, uri: Uri): Pair<String, Long> {
     var name = ""

@@ -32,16 +32,18 @@ No PC. No Android Studio. Build on-device instantly, in the cloud with GitHub Ac
 ## Features
 
 - **Direct native builds** — native Android ZIPs compile as native apps; web sources get a native Kotlin shell (splash screen, offline page, runtime permissions, file uploads, downloads, pull-to-refresh, fullscreen, back navigation).
-- **AI Build Doctor** — paste a free Gemini API key; failed cloud builds are diagnosed from the real Actions log with exact fix steps, plus instant deterministic hints for common errors.
-- **Live preview** — preview URL / HTML / ZIP web bundles in-app before building, with console errors, file chooser and downloads.
+- **AI Build Doctor + auto-fix** — paste a free Gemini API key; failed cloud builds are diagnosed from the real Actions log with exact fix steps, instant deterministic hints, and one-tap auto-fixes (package name, signing mode, peer-deps, AAB target, version code, app name) that apply and rebuild.
+- **Live preview** — preview URL / HTML / ZIP web bundles in-app before building (console errors, file chooser, downloads), and preview built native APKs in a cloud Android emulator inside the app (optional free appetize.io token, device selector, shareable preview link).
 - **Full app identity control** — app name, package name, version name/code, icon picker, orientation, accent colour, splash tagline/duration/background, offline message. Name, package, icon and permissions are auto-detected from your ZIP.
 - **WebView controls** — JavaScript, DOM storage, zoom, file access, external-link routing, progress bar, custom User-Agent, custom JS injection.
 - **Permissions** — auto-detected from source, manually overridable: Location, Camera, Microphone, Vibrate, Notifications. The generated app only grants what you enabled.
 - **AdMob monetization** — your own AdMob App ID with **banner + interstitial** ads in the generated app.
 - **Signing your way** — persistent on-device key, auto keystore in CI, GitHub Secrets keystore, or upload your own `.jks`. No hardcoded signing passwords.
 - **Build tracking** — GitHub Actions runs with job steps, filters, auto-refresh, cancel/re-run, release downloads (APK + AAB), local build history.
-- **APK Tools** — inspect any APK/AAB: package, version, SDK levels, permissions, label, icon and signer certificate fingerprint.
+- **APK / AAB Tools** — inspect any APK/AAB (package, version, SDK levels, permissions, label, signer fingerprint), size analyzer with per-category breakdown, extract `assets/` to ZIP, re-sign an APK with your persistent identity, replace its launcher icon and re-sign, rename its app label and re-sign, export your signing certificate, convert AAB→APK on your own build server (bundletool), or export a ready AAB→APK workflow.
+- **Creator tools** — 5 offline HTML app templates (Portfolio, Business, Shop, Blog, Calculator), an icon generator (letter/emoji, colours, shapes → 512px PNG), a ZIP creator for packaging project files, and a Play Store listing generator (title, descriptions, keywords).
 - **Secret-safe** — `.env` files and keystores inside your ZIP are never embedded in the APK or pushed to the builder repo.
+- **Deep links + share target** — generated apps can open `myapp://open?url=…` links and receive shared text/links from other apps.
 - **Export** — download the generated Gradle project as a ZIP, or copy the GitHub Actions workflow YAML.
 
 ## Screenshots

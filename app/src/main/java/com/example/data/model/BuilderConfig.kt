@@ -51,6 +51,8 @@ data class AppBuildConfig(
     val showProgressBar: Boolean = true,
     val customUserAgent: String = "",
     val customJsInjection: String = "",
+    val deepLinkScheme: String = "",
+    val enableShareTarget: Boolean = false,
     // Splash & Offline
     val enableSplashScreen: Boolean = true,
     val splashBgHex: String = "#0B111E",

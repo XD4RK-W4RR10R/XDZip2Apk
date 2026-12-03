@@ -7,7 +7,7 @@ import java.util.zip.ZipOutputStream
 /**
  * Generates a self-hosted Linux Docker + Node.js Express server kit with OpenJDK 21,
  * Android SDK 36.1, Build-Tools 36.0.0, Gradle 9.3.1, and automatic release signing
- * matching XD AI Studio's REST API (/health, /api/build, /api/builds/:id).
+ * matching XD AI Studio's REST API (/health, /api/build, /api/convert-aab, /api/builds/:id).
  */
 object RemoteBuildServerKit {
 
@@ -37,6 +37,7 @@ object RemoteBuildServerKit {
         ENV ANDROID_HOME=/opt/android-sdk
         ENV GRADLE_HOME=/opt/gradle/gradle-9.3.1
         ENV JAVA_TOOL_OPTIONS="-Djava.awt.headless=true"
+        ENV BUNDLETOOL_JAR=/opt/bundletool.jar
         ENV PATH="${'$'}{GRADLE_HOME}/bin:${'$'}{ANDROID_SDK_ROOT}/cmdline-tools/latest/bin:${'$'}{ANDROID_SDK_ROOT}/platform-tools:${'$'}{PATH}"
 
         RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -50,6 +51,10 @@ object RemoteBuildServerKit {
             curl -fsSL https://services.gradle.org/distributions/gradle-9.3.1-bin.zip -o /tmp/gradle.zip && \
             unzip -q /tmp/gradle.zip -d /opt/gradle && \
             rm -f /tmp/gradle.zip
+
+        # Install bundletool 1.18.1 (AAB -> universal APK conversion, runs on the JDK above)
+        RUN curl -fsSL https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar -o /opt/bundletool.jar && \
+            java -jar /opt/bundletool.jar version
 
         # Install Android Command-Line Tools & SDK 36.1 + 35
         RUN mkdir -p ${'$'}{ANDROID_SDK_ROOT}/cmdline-tools && \
@@ -116,6 +121,10 @@ object RemoteBuildServerKit {
         const BUILD_TIMEOUT_MS = parseInt(process.env.BUILD_TIMEOUT_MS || '', 10) > 0
           ? parseInt(process.env.BUILD_TIMEOUT_MS, 10)
           : 20 * 60 * 1000;
+        const CONVERT_TIMEOUT_MS = parseInt(process.env.CONVERT_TIMEOUT_MS || '', 10) > 0
+          ? parseInt(process.env.CONVERT_TIMEOUT_MS, 10)
+          : 5 * 60 * 1000;
+        const BUNDLETOOL_JAR = process.env.BUNDLETOOL_JAR || '/opt/bundletool.jar';
         const JOB_RETENTION_MS = parseInt(process.env.JOB_RETENTION_MS || '', 10) > 0
           ? parseInt(process.env.JOB_RETENTION_MS, 10)
           : 24 * 60 * 60 * 1000;
@@ -131,7 +140,7 @@ object RemoteBuildServerKit {
         function cleanupOldJobs() {
           const now = Date.now();
           for (const [id, job] of jobs.entries()) {
-            if (job.status !== 'building' && now - (job.createdAt || 0) > JOB_RETENTION_MS) {
+            if (job.status !== 'building' && job.status !== 'converting' && now - (job.createdAt || 0) > JOB_RETENTION_MS) {
               jobs.delete(id);
               if (job.jobDir) fs.rmSync(job.jobDir, { recursive: true, force: true });
             }
@@ -367,8 +376,120 @@ object RemoteBuildServerKit {
           }
         }
 
+
+        async function convertAabJob(jobId, jobDir, aabPath, outFileName, signing) {
+          try {
+            const apksPath = path.join(jobDir, 'universal.apks');
+            const keystore = signing === 'upload'
+              ? { path: '/app/keystores/upload.jks', alias: 'upload' }
+              : { path: '/app/keystores/debug.keystore', alias: 'androiddebugkey' };
+            await run('java', [
+              '-jar', BUNDLETOOL_JAR,
+              'build-apks',
+              '--bundle=' + aabPath,
+              '--output=' + apksPath,
+              '--mode=universal',
+              '--ks=' + keystore.path,
+              '--ks-pass=pass:android',
+              '--ks-key-alias=' + keystore.alias,
+              '--key-pass=pass:android'
+            ], jobDir, CONVERT_TIMEOUT_MS);
+
+            const apks = new AdmZip(apksPath);
+            const universal = apks.getEntry('universal.apk');
+            if (!universal) throw new Error('bundletool finished but universal.apk not found in .apks output');
+            const apkBytes = universal.getData();
+            if (apkBytes.length <= 1000 || apkBytes[0] !== 0x50 || apkBytes[1] !== 0x4b) {
+              throw new Error('bundletool produced an invalid universal.apk');
+            }
+            const apkPath = path.join(jobDir, 'universal.apk');
+            fs.writeFileSync(apkPath, apkBytes);
+            fs.rmSync(apksPath, { force: true });
+            fs.rmSync(aabPath, { force: true });
+            const prev = jobs.get(jobId) || {};
+            jobs.set(jobId, {
+              id: jobId,
+              status: 'success',
+              jobDir: jobDir,
+              createdAt: prev.createdAt || Date.now(),
+              apkPath: apkPath,
+              fileName: outFileName,
+              apkUrl: '/api/builds/' + jobId + '/download',
+              signing: signing
+            });
+          } catch (err) {
+            const log = ((err.stderr || '') + '\n' + (err.stdout || '') + '\n' + (err.message || '')).trim();
+            const prev = jobs.get(jobId) || {};
+            jobs.set(jobId, {
+              id: jobId,
+              status: 'failed',
+              jobDir: jobDir,
+              createdAt: prev.createdAt || Date.now(),
+              error: ('AAB conversion failed: ' + log).slice(-8000)
+            });
+          }
+        }
+
+        app.post('/api/convert-aab', checkAuth, upload.single('aabFile'), (req, res) => {
+          if (!req.file) {
+            return res.status(400).json({ error: 'Missing aabFile file' });
+          }
+          if (!fs.existsSync(BUNDLETOOL_JAR)) {
+            try { fs.unlinkSync(req.file.path); } catch (ignored) {}
+            return res.status(501).json({ error: 'bundletool is not installed on this server (rebuild the Docker image)' });
+          }
+          // Validate: ZIP magic + AAB markers before accepting the job.
+          try {
+            const head = Buffer.alloc(4);
+            const fd = fs.openSync(req.file.path, 'r');
+            fs.readSync(fd, head, 0, 4, 0);
+            fs.closeSync(fd);
+            if (head[0] !== 0x50 || head[1] !== 0x4b) {
+              throw new Error('not a ZIP/AAB archive (bad magic)');
+            }
+            const names = new AdmZip(req.file.path).getEntries().map(function (e) { return e.entryName; });
+            const looksLikeAab = names.indexOf('BundleConfig.pb') !== -1 ||
+              names.some(function (n) { return n === 'base/manifest/AndroidManifest.xml' || n.endsWith('/manifest/AndroidManifest.xml'); });
+            if (!looksLikeAab) {
+              throw new Error('no BundleConfig.pb or base/manifest/AndroidManifest.xml found');
+            }
+          } catch (e) {
+            try { fs.unlinkSync(req.file.path); } catch (ignored) {}
+            return res.status(400).json({ error: 'Invalid AAB: ' + e.message });
+          }
+
+          cleanupOldJobs();
+          const jobId = uuidv4();
+          const jobDir = path.join(WORK_ROOT, jobId);
+          fs.mkdirSync(jobDir, { recursive: true });
+          const aabPath = path.join(jobDir, 'input.aab');
+          fs.renameSync(req.file.path, aabPath);
+
+          const signing = ((req.body && req.body.signing) || 'debug').toLowerCase() === 'upload' ? 'upload' : 'debug';
+          const rawName = path.basename(req.file.originalname || 'app.aab').replace(/[^a-zA-Z0-9._-]/g, '_');
+          const outFileName = (rawName.toLowerCase().endsWith('.aab') ? rawName.slice(0, -4) : rawName) + '.apk';
+
+          jobs.set(jobId, {
+            id: jobId,
+            status: 'converting',
+            message: 'Converting AAB to universal APK with bundletool...',
+            jobDir: jobDir,
+            createdAt: Date.now()
+          });
+          convertAabJob(jobId, jobDir, aabPath, outFileName, signing);
+
+          res.status(202).json({
+            jobId: jobId,
+            status: 'converting',
+            signing: signing,
+            statusUrl: '/api/builds/' + jobId,
+            apkUrl: '/api/builds/' + jobId + '/download',
+            downloadUrl: '/api/builds/' + jobId + '/download'
+          });
+        });
+
         app.get('/health', checkAuth, (req, res) => {
-          res.json({ ok: true, service: 'XD AI Studio Remote Gradle Compiler', sdk: 'android-36.1' });
+          res.json({ ok: true, service: 'XD AI Studio Remote Gradle Compiler', sdk: 'android-36.1', bundletool: fs.existsSync(BUNDLETOOL_JAR), features: ['build', 'convert-aab'] });
         });
 
         app.post('/api/build', checkAuth, upload.single('projectZip'), (req, res) => {
@@ -437,6 +558,8 @@ object RemoteBuildServerKit {
             message: job.message,
             error: job.error,
             apkUrl: job.apkUrl,
+            downloadUrl: job.apkUrl || null,
+            signing: job.signing || null,
             aabUrl: job.aabUrl || null
           });
         });
@@ -463,7 +586,7 @@ object RemoteBuildServerKit {
     private val README_MD = """
         # XD AI Studio — Remote Linux Android Build Server
 
-        Compile Native Android / React Native / Capacitor Gradle `.zip` projects and AI Studio / Vite web bundles on your own Linux server without GitHub. Supports Release APK, Debug APK, and Release APK + AAB targets. Optional: `BUILD_TIMEOUT_MS` (default 20 minutes) and `JOB_RETENTION_MS` (default 24 hours).
+        Compile Native Android / React Native / Capacitor Gradle `.zip` projects and AI Studio / Vite web bundles on your own Linux server without GitHub. Supports Release APK, Debug APK, and Release APK + AAB targets, plus AAB -> universal APK conversion (`POST /api/convert-aab`, multipart field `aabFile`, optional form field `signing=debug|upload`; poll `statusUrl`, then download from `downloadUrl`). Optional: `BUILD_TIMEOUT_MS` (default 20 minutes), `CONVERT_TIMEOUT_MS` (default 5 minutes) and `JOB_RETENTION_MS` (default 24 hours). Converted APKs are signed with the server debug keystore by default (`signing=upload` uses the server upload keystore), so they will not update Play Store installs signed with the original key.
 
         ## Quick Deploy (Docker / Railway / Render / Fly.io / VPS)
         1. Upload these 3 files (`Dockerfile`, `package.json`, `server.js`) to a new repository or VPS.

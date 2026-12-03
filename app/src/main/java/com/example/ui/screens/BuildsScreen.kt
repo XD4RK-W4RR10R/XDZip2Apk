@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import android.widget.Toast
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -35,6 +36,8 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Schedule
@@ -78,10 +81,12 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.local.BuildRecordEntity
 import com.example.data.local.GeminiKeyStore
+import com.example.data.model.AppBuildConfig
 import com.example.data.model.WorkflowJob
 import com.example.data.model.WorkflowRun
 import com.example.data.remote.GeminiBuildDoctor
 import com.example.data.remote.GitHubClientProvider
+import com.example.ui.components.AppetizePreviewDialog
 import com.example.ui.components.BuildStatusPill
 import com.example.ui.components.ForgeSectionCard
 import com.example.ui.components.formatFileSize
@@ -147,7 +152,10 @@ fun BuildsScreen(
     var inspectedRun by remember { mutableStateOf<WorkflowRun?>(null) }
     var aiFixRun by remember { mutableStateOf<WorkflowRun?>(null) }
     var showApkTools by remember { mutableStateOf(false) }
+    var showZipCreator by remember { mutableStateOf(false) }
+    var showPlayListing by remember { mutableStateOf(false) }
     val githubToken by viewModel.githubToken.collectAsState()
+    val currentConfig by viewModel.config.collectAsState()
 
     val filteredRuns = remember(runs, filter) {
         when (filter) {
@@ -266,6 +274,35 @@ fun BuildsScreen(
                 Icon(Icons.Rounded.Android, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("APK / AAB Inspector")
+            }
+        }
+
+        // Creator / store tools: package a project ZIP, draft a Play listing
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { showZipCreator = true },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("zip_creator_button")
+                ) {
+                    Icon(Icons.Rounded.FolderZip, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("ZIP Creator", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(
+                    onClick = { showPlayListing = true },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("play_listing_button")
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Play Listing", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
 
@@ -425,13 +462,32 @@ fun BuildsScreen(
             run = run,
             activeRepo = activeRepo,
             githubToken = githubToken,
+            config = currentConfig,
             onRerun = { viewModel.rerunWorkflow(run.id) },
+            onApplyAutoFix = { action ->
+                viewModel.updateConfig(action.transform)
+                viewModel.startGitHubApkBuild()
+                Toast.makeText(
+                    context,
+                    "Fix applied: ${action.title}. Rebuilding on GitHub…",
+                    Toast.LENGTH_LONG
+                ).show()
+                aiFixRun = null
+            },
             onDismiss = { aiFixRun = null }
         )
     }
 
     if (showApkTools) {
         ApkToolsDialog(onDismiss = { showApkTools = false })
+    }
+
+    if (showZipCreator) {
+        ZipCreatorDialog(onDismiss = { showZipCreator = false })
+    }
+
+    if (showPlayListing) {
+        PlayListingDialog(onDismiss = { showPlayListing = false })
     }
 }
 
@@ -447,6 +503,7 @@ private fun BuildRecordCard(
     val hasLocalApkFile = remember(record.localApkPath) {
         record.localApkPath.isNotBlank() && File(record.localApkPath).exists()
     }
+    var showLivePreview by remember(record.id) { mutableStateOf(false) }
     val dateText = remember(record.createdAt) {
         SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date(record.createdAt))
     }
@@ -666,7 +723,29 @@ private fun BuildRecordCard(
                     }
                 }
             }
+
+            if (hasLocalApkFile) {
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { showLivePreview = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("live_preview_build_${record.id}")
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Live Preview (cloud emulator)")
+                }
+            }
         }
+    }
+
+    if (showLivePreview && hasLocalApkFile) {
+        AppetizePreviewDialog(
+            apkFile = File(record.localApkPath),
+            appName = record.appName,
+            onDismiss = { showLivePreview = false }
+        )
     }
 }
 
@@ -888,7 +967,9 @@ private fun AiFixDialog(
     run: WorkflowRun,
     activeRepo: String,
     githubToken: String,
+    config: AppBuildConfig,
     onRerun: () -> Unit,
+    onApplyAutoFix: (GeminiBuildDoctor.AutoFixAction) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -898,6 +979,7 @@ private fun AiFixDialog(
     var geminiKey by remember { mutableStateOf(keyStore.getGeminiApiKey()) }
     var buildLog by remember { mutableStateOf("") }
     var hints by remember { mutableStateOf<List<String>>(emptyList()) }
+    var autoFixes by remember { mutableStateOf<List<GeminiBuildDoctor.AutoFixAction>>(emptyList()) }
     var diagnosis by remember { mutableStateOf<String?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var isLoadingLog by remember { mutableStateOf(true) }
@@ -938,6 +1020,7 @@ private fun AiFixDialog(
             .onSuccess { log ->
                 buildLog = log
                 hints = GeminiBuildDoctor.deterministicHints(log)
+                autoFixes = GeminiBuildDoctor.detectAutoFixes(log, config)
                 if (log.isBlank()) {
                     statusMessage = "GitHub returned an empty log for this run."
                 }
@@ -1068,6 +1151,54 @@ private fun AiFixDialog(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                    }
+
+                    if (autoFixes.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "One-tap auto-fixes",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = ForgeEmerald,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        autoFixes.forEach { action ->
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = ForgeEmeraldContainer,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp)) {
+                                        Text(
+                                            text = action.title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = action.description,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Button(
+                                            onClick = { onApplyAutoFix(action) },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("auto_fix_apply_${action.id}")
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Build,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Apply Fix & Rebuild")
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 

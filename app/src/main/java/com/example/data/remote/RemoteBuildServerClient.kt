@@ -199,6 +199,163 @@ object RemoteBuildServerClient {
         }
     }
 
+
+    /**
+     * Uploads an .aab to the self-hosted build server (`POST /api/convert-aab`, multipart
+     * field `aabFile`), polls the conversion job, downloads the universal .apk produced by
+     * bundletool and saves it like other builds. The converted APK is signed with the
+     * server debug keystore by default, so it cannot update installs signed with the
+     * original (Play) key.
+     */
+    suspend fun convertAabOnServer(
+        context: Context,
+        serverUrl: String,
+        apiKey: String,
+        aabFile: File,
+        originalFileName: String = aabFile.name,
+        signing: String = "debug",
+        onStatus: (String) -> Unit = {}
+    ): Result<LocalApkBuildResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(aabFile.isFile && aabFile.length() > 1000) { "AAB file is missing or too small" }
+            val head = ByteArray(2)
+            aabFile.inputStream().use { it.read(head) }
+            require(head[0] == 0x50.toByte() && head[1] == 0x4B.toByte()) {
+                "Selected file is not an AAB archive"
+            }
+            val base = normalizeBaseUrl(serverUrl)
+            val cleanAabName = originalFileName
+                .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                .ifBlank { "app.aab" }
+                .let { if (it.endsWith(".aab", ignoreCase = true)) it else "$it.aab" }
+
+            onStatus("Uploading AAB (${aabFile.length() / 1024} KB) to $base...")
+            val multipart = MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart(
+                    "aabFile",
+                    cleanAabName,
+                    aabFile.asRequestBody("application/octet-stream".toMediaType())
+                )
+                .addFormDataPart("signing", if (signing.lowercase() == "upload") "upload" else "debug")
+                .build()
+
+            val convertReq = Request.Builder()
+                .url("$base/api/convert-aab")
+                .post(multipart)
+            applyAuthHeader(convertReq, apiKey)
+
+            val jobJson = httpClient.newCall(convertReq.build()).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val msg = runCatching { JSONObject(body).optString("error") }.getOrNull()
+                        ?.ifBlank { null } ?: body.take(300)
+                    error("AAB conversion server HTTP ${resp.code}: $msg")
+                }
+                runCatching { JSONObject(body) }.getOrElse {
+                    error("Unexpected conversion server response: ${body.take(200)}")
+                }
+            }
+
+            val jobId = jobJson.optString("jobId").ifBlank { jobJson.optString("id") }
+            val statusPath = jobJson.optString("statusUrl").ifBlank {
+                if (jobId.isNotBlank()) "/api/builds/$jobId" else ""
+            }
+            var apkUrl = jobJson.optString("downloadUrl").ifBlank { jobJson.optString("apkUrl") }
+            if (statusPath.isBlank() && apkUrl.isBlank()) {
+                error("Conversion server did not return a job or download URL")
+            }
+
+            if (statusPath.isNotBlank()) {
+                val statusUrl = resolveEndpointUrl(base, statusPath)
+                var attempts = 0
+                var done = false
+                while (!done && attempts < 100) {
+                    attempts++
+                    delay(3_000)
+                    onStatus("Converting AAB to universal APK on server... (${attempts * 3}s)")
+                    val pollReq = Request.Builder().url(statusUrl).get()
+                    applyAuthHeaderIfSameHost(pollReq, apiKey, base, statusUrl)
+                    httpClient.newCall(pollReq.build()).execute().use { pollResp ->
+                        val pollJson = runCatching { JSONObject(pollResp.body?.string().orEmpty()) }.getOrNull()
+                        val status = pollJson?.optString("status").orEmpty().lowercase()
+                        when (status) {
+                            "failed", "error" -> error(
+                                pollJson?.optString("error")?.ifBlank { "AAB conversion failed on server" }
+                                    ?: "AAB conversion failed on server"
+                            )
+                            "success", "completed", "done" -> {
+                                val nextUrl = pollJson?.optString("downloadUrl").orEmpty()
+                                    .ifBlank { pollJson?.optString("apkUrl").orEmpty() }
+                                if (nextUrl.isNotBlank()) apkUrl = nextUrl
+                                done = true
+                            }
+                            "converting", "building", "queued", "running", "pending" -> Unit
+                            else -> if (!pollResp.isSuccessful) {
+                                error("Conversion status check HTTP ${pollResp.code}")
+                            }
+                        }
+                    }
+                }
+                if (!done) error("Timed out waiting for AAB conversion")
+            }
+
+            if (apkUrl.isBlank()) error("Conversion finished but no APK download URL was returned")
+            onStatus("Downloading converted universal APK...")
+            val downloadUrl = resolveEndpointUrl(base, apkUrl)
+            val dlReq = Request.Builder().url(downloadUrl).get()
+            applyAuthHeaderIfSameHost(dlReq, apiKey, base, downloadUrl)
+            val apkBytes = httpClient.newCall(dlReq.build()).execute().use { dlResp ->
+                if (!dlResp.isSuccessful) {
+                    val msg = runCatching { JSONObject(dlResp.body?.string().orEmpty()).optString("error") }
+                        .getOrNull()?.ifBlank { null }
+                    error("Converted APK download HTTP ${dlResp.code}${msg?.let { ": $it" } ?: ""}")
+                }
+                dlResp.body?.bytes() ?: error("Empty converted APK download")
+            }
+            if (!isZipOrApkBytes(apkBytes)) {
+                error("Server did not return a valid APK archive")
+            }
+
+            val fileName = cleanAabName.removeSuffix(".aab").removeSuffix(".AAB") + ".apk"
+            val internalPath = OnDeviceApkBuilder.saveInternalBuildCopy(context, fileName, apkBytes)
+            val savedLabel = OnDeviceApkBuilder.saveApkToDownloads(context, fileName, apkBytes)
+
+            LocalApkBuildResult(
+                fileName = fileName,
+                fileSizeBytes = apkBytes.size.toLong(),
+                savedLocationLabel = savedLabel,
+                localApkPath = internalPath,
+                apkBytes = apkBytes,
+                packageName = "",
+                warnings = listOf(
+                    "Converted from AAB to universal APK with bundletool on $base. " +
+                        "Signed with the server ${if (signing.lowercase() == "upload") "upload" else "debug"} key, " +
+                        "so it cannot update installs signed with the original key."
+                )
+            )
+        }
+    }
+
+    /** Bytes variant of [convertAabOnServer]; writes a temp file in cache and cleans it up. */
+    suspend fun convertAabOnServer(
+        context: Context,
+        serverUrl: String,
+        apiKey: String,
+        aabBytes: ByteArray,
+        originalFileName: String = "app.aab",
+        signing: String = "debug",
+        onStatus: (String) -> Unit = {}
+    ): Result<LocalApkBuildResult> {
+        val temp = File(context.cacheDir, "convert_upload_${System.currentTimeMillis()}.aab")
+        return try {
+            temp.writeBytes(aabBytes)
+            convertAabOnServer(context, serverUrl, apiKey, temp, originalFileName, signing, onStatus)
+        } finally {
+            temp.delete()
+        }
+    }
+
     /**
      * Downloads a compiled APK from a direct download URL (with optional
      * session cookies) and saves it into XD AI Studio.
@@ -270,6 +427,21 @@ object RemoteBuildServerClient {
         val trimmed = apiKey.trim()
         if (trimmed.isNotEmpty()) {
             builder.header("Authorization", "Bearer $trimmed")
+        }
+    }
+
+
+    /** Only send the API key to the configured server host, never to a redirected third party. */
+    private fun applyAuthHeaderIfSameHost(
+        builder: Request.Builder,
+        apiKey: String,
+        base: String,
+        targetUrl: String
+    ) {
+        val baseHost = runCatching { Uri.parse(base).host }.getOrNull()
+        val targetHost = runCatching { Uri.parse(targetUrl).host }.getOrNull()
+        if (baseHost != null && baseHost == targetHost) {
+            applyAuthHeader(builder, apiKey)
         }
     }
 

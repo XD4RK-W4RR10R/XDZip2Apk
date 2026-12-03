@@ -97,6 +97,8 @@ import com.example.data.model.ScreenOrientationMode
 import com.example.data.model.SigningMode
 import com.example.data.model.SourceType
 import com.example.ui.components.ForgeSectionCard
+import com.example.ui.components.HtmlTemplatePickerDialog
+import com.example.ui.components.IconGeneratorDialog
 import com.example.ui.components.RemoteCloudBuilderDialog
 import com.example.ui.components.WebPreviewDialog
 import com.example.ui.components.WorkflowYamlDialog
@@ -137,6 +139,8 @@ fun StudioScreen(
     var showPermissionOverrides by remember { mutableStateOf(false) }
     var showSigningSettings by remember { mutableStateOf(false) }
     var showMonetization by remember { mutableStateOf(false) }
+    var showTemplatePicker by remember { mutableStateOf(false) }
+    var showIconGenerator by remember { mutableStateOf(false) }
 
     val iconPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -387,6 +391,17 @@ fun StudioScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Import .html File")
                         }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { showTemplatePicker = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("use_html_template_button")
+                        ) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Use a Template")
+                        }
                         Spacer(modifier = Modifier.height(10.dp))
                         OutlinedTextField(
                             value = config.htmlContent,
@@ -580,12 +595,20 @@ fun StudioScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            if (config.iconUriString.isNotBlank()) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 TextButton(
-                                    onClick = { viewModel.setAppIconUri(null) },
-                                    modifier = Modifier.testTag("reset_app_icon_button")
+                                    onClick = { showIconGenerator = true },
+                                    modifier = Modifier.testTag("generate_app_icon_button")
                                 ) {
-                                    Text("Reset", style = MaterialTheme.typography.labelSmall)
+                                    Text("Generate Icon", style = MaterialTheme.typography.labelSmall)
+                                }
+                                if (config.iconUriString.isNotBlank()) {
+                                    TextButton(
+                                        onClick = { viewModel.setAppIconUri(null) },
+                                        modifier = Modifier.testTag("reset_app_icon_button")
+                                    ) {
+                                        Text("Reset", style = MaterialTheme.typography.labelSmall)
+                                    }
                                 }
                             }
                         }
@@ -955,6 +978,38 @@ fun StudioScreen(
                                 maxLines = 5,
                                 textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
                                 modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = config.deepLinkScheme,
+                                onValueChange = { v -> viewModel.updateConfig { it.copy(deepLinkScheme = v) } },
+                                label = { Text("Deep link scheme (optional, e.g. myapp)") },
+                                supportingText = { Text("Opens your app from links like myapp://open?url=https://example.com") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("deep_link_scheme_input")
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Receive shared text/links (share target)", style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        "Your app appears in the Android share sheet",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = config.enableShareTarget,
+                                    onCheckedChange = { v -> viewModel.updateConfig { it.copy(enableShareTarget = v) } },
+                                    modifier = Modifier.testTag("share_target_switch")
+                                )
+                            }
+                            Text(
+                                "Deep link & share target apply to generated shell apps (URL/HTML/web ZIP), not native ZIP projects.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -1429,6 +1484,27 @@ fun StudioScreen(
                 exportZipLauncher.launch("${config.safeSlug}-android.zip")
             },
             onDismiss = { showNativeInstantDialog = false }
+        )
+    }
+
+    if (showTemplatePicker) {
+        HtmlTemplatePickerDialog(
+            onPick = { template ->
+                viewModel.updateHtmlContent(template)
+                showTemplatePicker = false
+            },
+            onDismiss = { showTemplatePicker = false }
+        )
+    }
+
+    if (showIconGenerator) {
+        IconGeneratorDialog(
+            initialLetter = config.appName.trim().take(1),
+            onIconReady = { uri ->
+                viewModel.setAppIconUri(uri)
+                showIconGenerator = false
+            },
+            onDismiss = { showIconGenerator = false }
         )
     }
 

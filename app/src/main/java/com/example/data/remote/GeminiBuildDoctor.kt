@@ -1,5 +1,10 @@
 package com.example.data.remote
 
+import com.example.data.model.AppBuildConfig
+import com.example.data.model.BuildTarget
+import com.example.data.model.ScreenOrientationMode
+import com.example.data.model.SourceType
+import com.example.data.model.SigningMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -150,7 +155,410 @@ object GeminiBuildDoctor {
                 "needs repo + workflow scopes."
         }
 
+        // --- compileSdk / platform / build-tools ---
+        if (has("compilesdk", "compile sdk", "failed to find target with hash",
+                "no installed build tools", "build tools revision", "target sdk version")) {
+            hints += "compileSdk/platform problem: the SDK platform or build-tools version in " +
+                "build.gradle is not installed on the runner. Install that exact platform " +
+                "(sdkmanager \"platforms;android-XX\" \"build-tools;XX.0.0\") or lower " +
+                "compileSdk/targetSdk to a version the workflow installs."
+        }
+
+        // --- JDK version (class file / JVM target) ---
+        if (has("class file version", "requires jvm", "incompatible because this component declares",
+                "jvm target", "kotlin jvm", "java version 17", "java version 21")) {
+            hints += "JDK/JVM target mismatch: a library or plugin was compiled for a newer Java " +
+                "than the workflow JDK. Use JDK 21 in actions/setup-java and align " +
+                "compileOptions source/targetCompatibility and kotlinOptions jvmTarget."
+        }
+
+        // --- Duplicate class / multidex / 64K ---
+        if (has("multidex", "too many method references", "cannot fit requested classes in a single dex",
+                "64k", "method count", "dex limit")) {
+            hints += "DEX method limit (64K) reached. Enable multiDexEnabled true in " +
+                "defaultConfig (and the multidex support library on minSdk < 21), or shrink " +
+                "dependencies with R8/minify and remove unused libraries."
+        }
+
+        // --- AAPT resource specifics ---
+        if (has("resource not found", "invalid resource directory name", "duplicate resources",
+                "styleable", "attr/", "error: resource", "no resource found that matches")) {
+            hints += "A missing/duplicate Android resource broke AAPT linking. The first " +
+                "'error: resource ...' line names it: add the missing drawable/string/style, " +
+                "fix the @drawable/@string reference, or remove the duplicate resource file."
+        }
+
+        // --- Manifest merger specifics (allowBackup / exported) ---
+        if (has("allowbackup", "android:exported", "tools:replace", "attribute application@",
+                "attribute activity@")) {
+            hints += "Manifest merger conflict on an application/activity attribute (often " +
+                "android:allowBackup or android:exported from a library). Add " +
+                "tools:replace=\"android:allowBackup\" (or the named attribute) to your " +
+                "<application> tag, or align the value with the library's."
+        }
+
+        // --- Signing scheme v2 / zipalign ---
+        if (has("apksigner", "v2 signature", "signature scheme", "zipalign", "not zipaligned",
+                "install_parse_failed_no_certificates", "jar signing")) {
+            hints += "APK signing/zipalign problem: sign with apksigner (v2/v3 scheme) AFTER " +
+                "zipalign, never modify the APK after signing, and make sure the release " +
+                "signingConfig is applied to the release build type."
+        }
+
+        // --- ZIP entry / size limits ---
+        if (has("too many entries", "zip entry", "entry count", "request entity too large",
+                "file too large", "exceeds the maximum", "413")) {
+            hints += "The project ZIP is too large or has too many entries for the builder. " +
+                "Remove node_modules/.git/build folders and large media from the ZIP and " +
+                "re-zip only the source files."
+        }
+
+        // --- Network timeout / GitHub API rate limit ---
+        if (has("rate limit", "secondary rate limit", "api rate limit exceeded", "429",
+                "timed out", "connection reset", "could not resolve host", "network is unreachable")) {
+            hints += "Network or GitHub API rate-limit failure, not a code error. Wait a few " +
+                "minutes and re-run; use a personal token for higher rate limits and check " +
+                "the runner can reach github.com / dl.google.com / registry.npmjs.org."
+        }
+
+        // --- Node engine version ---
+        if (has("ebadengine", "unsupported engine", "requires node", "node version",
+                "the engine \"node\" is incompatible", "engine \"node\"")) {
+            hints += "Node version mismatch: package.json engines requires a different Node " +
+                "than the workflow installs. Pin actions/setup-node to the required major " +
+                "version (often 20 or 22) and re-run npm install."
+        }
+
         return hints.distinct()
+    }
+
+
+    /** A safely automatable fix: applying [transform] to the config, then rebuilding. */
+    data class AutoFixAction(
+        val id: String,
+        val title: String,
+        val description: String,
+        val transform: (AppBuildConfig) -> AppBuildConfig = { it }
+    )
+
+    private fun sanitizePackage(raw: String): String {
+        val parts = raw.lowercase().split('.').map { seg ->
+            val cleaned = seg.replace(Regex("[^a-z0-9_]"), "")
+            when {
+                cleaned.isEmpty() -> "app"
+                cleaned.first().isDigit() -> "a$cleaned"
+                else -> cleaned
+            }
+        }.filter { it.isNotBlank() }
+        return when {
+            parts.size >= 2 -> parts.joinToString(".")
+            parts.size == 1 -> "com.xdaistudio.${parts.first()}"
+            else -> "com.xdaistudio.webapp"
+        }
+    }
+
+    private fun sanitizeAppName(raw: String): String =
+        raw.replace(Regex("[<>&\"'`\\\\]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(30)
+            .trim()
+            .ifBlank { "My App" }
+
+    /**
+     * Detect failures that can be fixed automatically by adjusting the build
+     * config and rebuilding. Only safe, reversible config changes are offered;
+     * anything needing source edits (e.g. a missing index.html) is skipped.
+     */
+    fun detectAutoFixes(log: String, config: AppBuildConfig): List<AutoFixAction> {
+        if (log.isBlank()) return emptyList()
+        val text = log.lowercase()
+        fun has(vararg needles: String): Boolean = needles.any { text.contains(it) }
+        val actions = mutableListOf<AutoFixAction>()
+
+        // Invalid package name / applicationId / namespace
+        val sanitizedPkg = sanitizePackage(config.packageName)
+        if (sanitizedPkg != config.packageName &&
+            has("applicationid", "package name", "namespace", "invalid package", "not a valid")
+        ) {
+            actions += AutoFixAction(
+                id = "sanitize_package",
+                title = "Fix package name",
+                description = "Change package from \"${config.packageName}\" to \"$sanitizedPkg\" and rebuild.",
+                transform = { it.copy(packageName = sanitizedPkg) }
+            )
+        }
+
+        // Keystore password / alias problems -> auto keystore
+        if (config.signingMode != SigningMode.AUTO_KEYSTORE &&
+            has(
+                "keystore password was incorrect", "failed to read key",
+                "keystore was tampered with", "no key with alias",
+                "alias not found", "keystore_base64", "signingconfig"
+            )
+        ) {
+            actions += AutoFixAction(
+                id = "auto_keystore",
+                title = "Switch to Auto Keystore signing",
+                description = "Your keystore/password/alias failed. Build with an auto-generated " +
+                    "keystore instead (note: a different signer than your own key).",
+                transform = { it.copy(signingMode = SigningMode.AUTO_KEYSTORE) }
+            )
+        }
+
+        // npm peer-dependency conflicts -> preventive legacy-peer-deps is now
+        // emitted by the generator, so a rebuild applies it.
+        if (has("eresolve", "could not resolve dependency", "peer dep", "conflicting peer")) {
+            actions += AutoFixAction(
+                id = "legacy_peer_deps",
+                title = "Rebuild with legacy peer deps",
+                description = "npm peer-dependency conflict. The generator now adds " +
+                    ".npmrc legacy-peer-deps and an install fallback; rebuild to apply."
+            )
+        }
+
+        // AAB bundling failure -> APK only
+        if (config.buildTarget == BuildTarget.RELEASE_AAB_AND_APK &&
+            has("bundlerelease", "bundle release", "app bundle", ".aab", "bundletool")
+        ) {
+            actions += AutoFixAction(
+                id = "apk_only_target",
+                title = "Build APK only (skip AAB)",
+                description = "The AAB bundling step failed. Switch the target to " +
+                    "Release APK and rebuild.",
+                transform = { it.copy(buildTarget = BuildTarget.RELEASE_APK) }
+            )
+        }
+
+        // versionCode conflict -> increment
+        if (has("version code", "versioncode") &&
+            has("already", "greater", "conflict", "must be", "downgrade")
+        ) {
+            val next = config.versionCode + 1
+            actions += AutoFixAction(
+                id = "bump_version_code",
+                title = "Increase version code to $next",
+                description = "Version code ${config.versionCode} conflicts with an existing " +
+                    "build. Bump it to $next and rebuild.",
+                transform = { it.copy(versionCode = next) }
+            )
+        }
+
+        // App name too long / invalid characters
+        val sanitizedName = sanitizeAppName(config.appName)
+        if (sanitizedName != config.appName &&
+            has("app_name", "android:label", "aapt", "resource linking", "invalid", "label")
+        ) {
+            actions += AutoFixAction(
+                id = "sanitize_app_name",
+                title = "Fix app name",
+                description = "Change app name from \"${config.appName}\" to " +
+                    "\"$sanitizedName\" and rebuild.",
+                transform = { it.copy(appName = sanitizedName) }
+            )
+        }
+
+        // Website URL missing http(s) scheme -> prepend https://
+        val rawUrl = config.websiteUrl.trim()
+        val fixedUrl = "https://" + rawUrl.removePrefix("//")
+        if (rawUrl.isNotBlank() &&
+            !rawUrl.startsWith("http://", ignoreCase = true) &&
+            !rawUrl.startsWith("https://", ignoreCase = true) &&
+            (config.sourceType == SourceType.WEB_URL ||
+                has("invalid url", "malformed url", "no protocol", "unknown protocol",
+                    "err_cleartext_not_permitted", "cleartext"))
+        ) {
+            actions += AutoFixAction(
+                id = "fix_website_url_scheme",
+                title = "Fix website URL",
+                description = "Change website URL from \"$rawUrl\" to \"$fixedUrl\" and rebuild.",
+                transform = { it.copy(websiteUrl = fixedUrl) }
+            )
+        }
+
+        // AdMob app/ad-unit id errors -> build without ads
+        val hasAdmobIds = config.admobAppId.isNotBlank() ||
+            config.admobBannerId.isNotBlank() || config.admobInterstitialId.isNotBlank()
+        val admobError = has("admob", "mobileads", "ad unit", "com.google.android.gms.ads") ||
+            (has("application_id") && has("ads", "admob", "google.android.gms"))
+        if (hasAdmobIds && admobError) {
+            actions += AutoFixAction(
+                id = "clear_admob_ids",
+                title = "Build without AdMob ads",
+                description = "The AdMob App ID / ad unit ID was rejected. Clear all AdMob IDs " +
+                    "and rebuild without ads (warning: no ad revenue in this build; re-add " +
+                    "correct IDs from your AdMob console later).",
+                transform = {
+                    it.copy(admobAppId = "", admobBannerId = "", admobInterstitialId = "")
+                }
+            )
+        }
+
+        // Missing/denied runtime permissions -> enable the matching toggle
+        val permContext = has(
+            "permission denied", "securityexception", "requires permission",
+            "permission not declared", "missing permission", "not granted",
+            "permission denial", "permission is required", "requires android.permission"
+        )
+        if (permContext) {
+            if (!config.permCamera &&
+                has("android.permission.camera", "camera permission")) {
+                actions += AutoFixAction(
+                    id = "enable_camera_permission",
+                    title = "Enable Camera permission",
+                    description = "The build/app needs the CAMERA permission. Turn it on and rebuild.",
+                    transform = { it.copy(permCamera = true) }
+                )
+            }
+            if (!config.permMicrophone &&
+                has("android.permission.record_audio", "record_audio", "microphone permission",
+                    "audio permission")) {
+                actions += AutoFixAction(
+                    id = "enable_microphone_permission",
+                    title = "Enable Microphone permission",
+                    description = "The build/app needs the RECORD_AUDIO permission. Turn it on and rebuild.",
+                    transform = { it.copy(permMicrophone = true) }
+                )
+            }
+            if (!config.permLocation &&
+                has("access_fine_location", "access_coarse_location", "location permission")) {
+                actions += AutoFixAction(
+                    id = "enable_location_permission",
+                    title = "Enable Location permission",
+                    description = "The build/app needs location permission. Turn it on and rebuild.",
+                    transform = { it.copy(permLocation = true) }
+                )
+            }
+            if (!config.permNotifications &&
+                has("post_notifications", "notification permission")) {
+                actions += AutoFixAction(
+                    id = "enable_notifications_permission",
+                    title = "Enable Notifications permission",
+                    description = "The build/app needs POST_NOTIFICATIONS permission. Turn it on and rebuild.",
+                    transform = { it.copy(permNotifications = true) }
+                )
+            }
+            if (!config.permVibrate && has("android.permission.vibrate", "vibrate permission")) {
+                actions += AutoFixAction(
+                    id = "enable_vibrate_permission",
+                    title = "Enable Vibrate permission",
+                    description = "The build/app needs the VIBRATE permission. Turn it on and rebuild.",
+                    transform = { it.copy(permVibrate = true) }
+                )
+            }
+        }
+
+        // Icon / mipmap resource errors -> drop custom icon, use generated one
+        if (config.iconUriString.isNotBlank() &&
+            has("ic_launcher", "mipmap", "icon", "adaptive-icon", "adaptive icon")
+        ) {
+            actions += AutoFixAction(
+                id = "clear_custom_icon",
+                title = "Use generated app icon",
+                description = "The custom icon caused a resource error. Remove it so the " +
+                    "generated icon is used, then rebuild.",
+                transform = { it.copy(iconUriString = "") }
+            )
+        }
+
+        // Orientation / activity config errors -> Auto rotate
+        if (config.orientation != ScreenOrientationMode.AUTO &&
+            has("screenorientation", "orientation", "configchanges", "activity config")
+        ) {
+            actions += AutoFixAction(
+                id = "orientation_auto",
+                title = "Set orientation to Auto",
+                description = "The fixed orientation conflicted with the activity config. " +
+                    "Switch to Auto Rotate and rebuild.",
+                transform = { it.copy(orientation = ScreenOrientationMode.AUTO) }
+            )
+        }
+
+        // Blank page from disabled JS / DOM storage -> enable both
+        if ((!config.jsEnabled || !config.domStorageEnabled) &&
+            has("javascript", "dom storage", "domstorage", "localstorage",
+                "blank page", "white screen", "webview")
+        ) {
+            actions += AutoFixAction(
+                id = "enable_js_dom_storage",
+                title = "Enable JavaScript + DOM storage",
+                description = "The page renders blank because JavaScript/DOM storage is off. " +
+                    "Enable both and rebuild.",
+                transform = { it.copy(jsEnabled = true, domStorageEnabled = true) }
+            )
+        }
+
+        // Invalid versionName -> sanitize to x.y.z
+        val versionParts = config.versionName.split(Regex("[^0-9]+"))
+            .filter { it.isNotBlank() }.take(3)
+        val sanitizedVersion = (versionParts + listOf("0", "0", "0"))
+            .take(3).joinToString(".")
+        if (sanitizedVersion != config.versionName &&
+            has("versionname", "version name", "version", "aapt", "manifest")
+        ) {
+            actions += AutoFixAction(
+                id = "sanitize_version_name",
+                title = "Fix version name",
+                description = "Change version name from \"${config.versionName}\" to " +
+                    "\"$sanitizedVersion\" and rebuild.",
+                transform = { it.copy(versionName = sanitizedVersion) }
+            )
+        }
+
+        // Custom JS injection syntax errors -> clear it
+        if (config.customJsInjection.isNotBlank() &&
+            has("syntaxerror", "custom js", "javascript injection", "evaluatejavascript")
+        ) {
+            actions += AutoFixAction(
+                id = "clear_custom_js_injection",
+                title = "Remove custom JS injection",
+                description = "The custom JavaScript injection caused an error. Clear it and rebuild.",
+                transform = { it.copy(customJsInjection = "") }
+            )
+        }
+
+        // Splash screen resource errors -> disable splash
+        if (config.enableSplashScreen &&
+            has("splash", "windowbackground", "splashscreen")
+        ) {
+            actions += AutoFixAction(
+                id = "disable_splash_screen",
+                title = "Disable splash screen",
+                description = "The splash screen caused a resource error. Turn it off and rebuild.",
+                transform = { it.copy(enableSplashScreen = false) }
+            )
+        }
+
+        // Invalid deep-link scheme -> clear it
+        if (config.deepLinkScheme.isNotBlank() &&
+            has("deep link", "deeplink", "intent-filter", "intent filter", "scheme")
+        ) {
+            actions += AutoFixAction(
+                id = "clear_deep_link_scheme",
+                title = "Remove deep-link scheme",
+                description = "The deep-link scheme \"${config.deepLinkScheme}\" caused a " +
+                    "manifest error. Clear it and rebuild.",
+                transform = { it.copy(deepLinkScheme = "") }
+            )
+        }
+
+        // Invalid release tag -> sanitize to git-tag-safe characters
+        val sanitizedTag = config.releaseTag.trim()
+            .replace(Regex("[^A-Za-z0-9._-]"), "-").trim('-', '.')
+            .ifBlank { "v1.0.0" }
+        if (sanitizedTag != config.releaseTag &&
+            has("release tag", "invalid tag", "tag name", "refspec", "invalid ref")
+        ) {
+            actions += AutoFixAction(
+                id = "sanitize_release_tag",
+                title = "Fix release tag",
+                description = "Change release tag from \"${config.releaseTag}\" to " +
+                    "\"$sanitizedTag\" and rebuild.",
+                transform = { it.copy(releaseTag = sanitizedTag) }
+            )
+        }
+
+        return actions.distinctBy { it.id }
     }
 
     /**

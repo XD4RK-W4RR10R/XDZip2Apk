@@ -175,7 +175,284 @@ object OnDeviceApkBuilder {
         }.getOrNull()
     }
 
-    private fun stripSignaturesAndResignApk(context: Context, rawApkBytes: ByteArray, signerLabel: String): ByteArray {
+    private fun stripSignaturesAndResignApk(context: Context, rawApkBytes: ByteArray, signerLabel: String): ByteArray =
+        rebuildApkStrippingSignatures(context, rawApkBytes, signerLabel, emptyMap())
+
+    /**
+     * Strips any existing v1 signature files and re-signs [rawApkBytes] with the
+     * persistent XD AI Studio signing identity (APK Signature Scheme v2).
+     * The output installs as a different signer than the original APK.
+     */
+    fun resignApkWithPersistentKey(
+        context: Context,
+        rawApkBytes: ByteArray,
+        signerLabel: String = "XD AI Studio"
+    ): ByteArray = stripSignaturesAndResignApk(context, rawApkBytes, signerLabel)
+
+    /**
+     * Replaces the named zip entries with [replacements], strips old signatures
+     * and re-signs with the persistent XD AI Studio signing identity.
+     * Entries not present in the APK are not added.
+     */
+    fun replaceEntriesAndResignApk(
+        context: Context,
+        rawApkBytes: ByteArray,
+        replacements: Map<String, ByteArray>,
+        signerLabel: String = "XD AI Studio"
+    ): ByteArray = rebuildApkStrippingSignatures(context, rawApkBytes, signerLabel, replacements)
+
+
+    /**
+     * Renames the app label by replacing every string-pool entry in the binary
+     * AndroidManifest.xml that exactly equals [oldLabel], then strips old
+     * signatures and re-signs with the persistent XD AI Studio identity.
+     *
+     * Most apps store android:label as a resource reference (@string/app_name);
+     * then the label text lives in resources.arsc, not in the manifest string
+     * pool, and this throws instead of producing a broken APK.
+     */
+    fun renameApkLabelAndResign(
+        context: Context,
+        rawApkBytes: ByteArray,
+        oldLabel: String,
+        newLabel: String
+    ): ByteArray {
+        val trimmedNew = newLabel.trim()
+        require(oldLabel.isNotBlank()) { "Current app label is unknown, cannot rename." }
+        require(trimmedNew.isNotBlank()) { "New app label must not be blank." }
+        var manifest: ByteArray? = null
+        ZipInputStream(rawApkBytes.inputStream()).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                if (entry.name == "AndroidManifest.xml") {
+                    manifest = zis.readBytes()
+                    break
+                }
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+        val rawManifest = manifest
+            ?: throw IllegalStateException("AndroidManifest.xml not found in this APK.")
+        val patched = patchAxmlLabel(rawManifest, oldLabel, trimmedNew)
+        return replaceEntriesAndResignApk(
+            context,
+            rawApkBytes,
+            mapOf("AndroidManifest.xml" to patched)
+        )
+    }
+
+    /**
+     * Rebuilds only the ResStringPool chunk of a binary XML (AXML) file,
+     * replacing strings exactly equal to [oldLabel] with [newLabel]. The file
+     * header size, pool chunk size, string offsets and styles start are
+     * updated; every other chunk (and any style data) is copied byte-for-byte.
+     * Both UTF-8 and UTF-16 pools are supported, including the two-word
+     * UTF-16 length form for long strings.
+     */
+    private fun patchAxmlLabel(axml: ByteArray, oldLabel: String, newLabel: String): ByteArray {
+        fun u16(off: Int): Int {
+            require(off in 0..axml.size - 2) { "Corrupt AndroidManifest.xml (truncated)." }
+            return (axml[off].toInt() and 0xFF) or ((axml[off + 1].toInt() and 0xFF) shl 8)
+        }
+        fun u32(off: Int): Int {
+            require(off in 0..axml.size - 4) { "Corrupt AndroidManifest.xml (truncated)." }
+            return (axml[off].toInt() and 0xFF) or
+                ((axml[off + 1].toInt() and 0xFF) shl 8) or
+                ((axml[off + 2].toInt() and 0xFF) shl 16) or
+                ((axml[off + 3].toInt() and 0xFF) shl 24)
+        }
+        require(axml.size >= 8 && u16(0) == 0x0003) {
+            "AndroidManifest.xml is not binary XML (AXML)."
+        }
+        val fileHeaderSize = u16(2)
+        require(fileHeaderSize >= 8 && fileHeaderSize <= axml.size) {
+            "Corrupt AndroidManifest.xml header."
+        }
+
+        // Locate the string pool chunk (normally the first chunk).
+        var poolOffset = -1
+        var poolSize = 0
+        var pos = fileHeaderSize
+        while (pos + 8 <= axml.size) {
+            val type = u16(pos)
+            val size = u32(pos + 4)
+            require(size >= 8 && pos + size <= axml.size) {
+                "Corrupt AndroidManifest.xml chunk at offset $pos."
+            }
+            if (type == 0x0001) {
+                poolOffset = pos
+                poolSize = size
+                break
+            }
+            pos += size
+        }
+        require(poolOffset >= 0) { "No string pool found in AndroidManifest.xml." }
+
+        val poolHeaderSize = u16(poolOffset + 2)
+        val stringCount = u32(poolOffset + 8)
+        val styleCount = u32(poolOffset + 12)
+        val flags = u32(poolOffset + 16)
+        val stringsStart = u32(poolOffset + 20)
+        val stylesStart = u32(poolOffset + 24)
+        val isUtf8 = (flags and (1 shl 8)) != 0
+        require(poolHeaderSize >= 28 && stringCount >= 0 && styleCount >= 0) {
+            "Corrupt string pool header in AndroidManifest.xml."
+        }
+        require(stringsStart in poolHeaderSize..poolSize) {
+            "Corrupt string pool strings offset in AndroidManifest.xml."
+        }
+        require(
+            poolHeaderSize + (stringCount + styleCount) * 4 <= stringsStart ||
+                (styleCount > 0 && stylesStart in 1..poolSize &&
+                    poolHeaderSize + (stringCount + styleCount) * 4 <= poolSize)
+        ) { "Corrupt string pool offsets table in AndroidManifest.xml." }
+        if (styleCount > 0) {
+            require(stylesStart in stringsStart..poolSize) {
+                "Corrupt string pool styles offset in AndroidManifest.xml."
+            }
+        }
+
+        // Decode every pool string.
+        val strings = ArrayList<String>(stringCount)
+        for (i in 0 until stringCount) {
+            val rel = u32(poolOffset + poolHeaderSize + i * 4)
+            var p = poolOffset + stringsStart + rel
+            require(rel >= 0 && p in poolOffset until poolOffset + poolSize) {
+                "Corrupt string offset in AndroidManifest.xml."
+            }
+            if (isUtf8) {
+                fun len8(): Int {
+                    require(p < poolOffset + poolSize) { "Truncated UTF-8 string in manifest." }
+                    var v = axml[p++].toInt() and 0xFF
+                    if ((v and 0x80) != 0) {
+                        require(p < poolOffset + poolSize) { "Truncated UTF-8 string in manifest." }
+                        v = ((v and 0x7F) shl 8) or (axml[p++].toInt() and 0xFF)
+                    }
+                    return v
+                }
+                len8() // UTF-16 length, not needed for decoding
+                val byteLen = len8()
+                require(p + byteLen <= poolOffset + poolSize) {
+                    "Truncated UTF-8 string in manifest."
+                }
+                strings += String(axml, p, byteLen, Charsets.UTF_8)
+            } else {
+                var len = u16(p); p += 2
+                if ((len and 0x8000) != 0) {
+                    len = ((len and 0x7FFF) shl 16) or u16(p)
+                    p += 2
+                }
+                require(len >= 0 && p + len * 2 <= poolOffset + poolSize) {
+                    "Truncated UTF-16 string in manifest."
+                }
+                strings += String(axml, p, len * 2, Charsets.UTF_16LE)
+            }
+        }
+
+        if (strings.none { it == oldLabel }) {
+            throw IllegalStateException(
+                "App label \"$oldLabel\" is not in the manifest string pool — it is " +
+                    "stored in resources (resources.arsc), so rename is not supported " +
+                    "for this APK. No APK was produced."
+            )
+        }
+        val replaced = strings.map { if (it == oldLabel) newLabel else it }
+
+        // Re-encode the strings data in the pool's own encoding.
+        val stringsOut = ByteArrayOutputStream()
+        val newOffsets = IntArray(stringCount)
+        for (i in 0 until stringCount) {
+            newOffsets[i] = stringsOut.size()
+            val value = replaced[i]
+            if (isUtf8) {
+                val utf8 = value.toByteArray(Charsets.UTF_8)
+                require(value.length < 0x8000 && utf8.size < 0x8000) {
+                    "Label is too long for a UTF-8 string pool."
+                }
+                writeLen8(stringsOut, value.length)
+                writeLen8(stringsOut, utf8.size)
+                stringsOut.write(utf8)
+                stringsOut.write(0)
+            } else {
+                val len = value.length
+                if (len < 0x8000) {
+                    stringsOut.write(len and 0xFF)
+                    stringsOut.write((len ushr 8) and 0xFF)
+                } else {
+                    val hi = 0x8000 or (len ushr 16)
+                    stringsOut.write(hi and 0xFF)
+                    stringsOut.write((hi ushr 8) and 0xFF)
+                    stringsOut.write(len and 0xFF)
+                    stringsOut.write((len ushr 8) and 0xFF)
+                }
+                stringsOut.write(value.toByteArray(Charsets.UTF_16LE))
+                stringsOut.write(0)
+                stringsOut.write(0)
+            }
+        }
+        while (stringsOut.size() % 4 != 0) stringsOut.write(0)
+        val newStringsBytes = stringsOut.toByteArray()
+
+        // Style offsets + style data are preserved verbatim.
+        val styleOffsetsBytes = if (styleCount > 0) {
+            axml.copyOfRange(
+                poolOffset + poolHeaderSize + stringCount * 4,
+                poolOffset + poolHeaderSize + (stringCount + styleCount) * 4
+            )
+        } else {
+            ByteArray(0)
+        }
+        val stylesBytes = if (styleCount > 0 && stylesStart > 0) {
+            axml.copyOfRange(poolOffset + stylesStart, poolOffset + poolSize)
+        } else {
+            ByteArray(0)
+        }
+
+        val newStringsStart = poolHeaderSize + (stringCount + styleCount) * 4
+        val newStylesStart = if (stylesBytes.isNotEmpty()) {
+            newStringsStart + newStringsBytes.size
+        } else {
+            0
+        }
+        val newPoolSize = newStringsStart + newStringsBytes.size + stylesBytes.size
+
+        val poolOut = ByteArrayOutputStream(newPoolSize)
+        // Original pool header, with size / stringsStart / stylesStart patched
+        // and the SORTED flag cleared (the replacement may break sort order).
+        val header = axml.copyOfRange(poolOffset, poolOffset + poolHeaderSize)
+        val headerBuf = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
+        headerBuf.putInt(4, newPoolSize)
+        headerBuf.putInt(12, styleCount)
+        headerBuf.putInt(16, flags and (1 shl 0).inv())
+        headerBuf.putInt(20, newStringsStart)
+        headerBuf.putInt(24, newStylesStart)
+        poolOut.write(header)
+        val offsetsBuf = ByteBuffer.allocate(stringCount * 4).order(ByteOrder.LITTLE_ENDIAN)
+        newOffsets.forEach { offsetsBuf.putInt(it) }
+        poolOut.write(offsetsBuf.array())
+        poolOut.write(styleOffsetsBytes)
+        poolOut.write(newStringsBytes)
+        poolOut.write(stylesBytes)
+        val newPool = poolOut.toByteArray()
+        check(newPool.size == newPoolSize) { "String pool rebuild size mismatch." }
+
+        val out = ByteArrayOutputStream(axml.size - poolSize + newPool.size)
+        val fileHeader = axml.copyOfRange(0, poolOffset)
+        ByteBuffer.wrap(fileHeader).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(4, axml.size - poolSize + newPool.size)
+        out.write(fileHeader)
+        out.write(newPool)
+        out.write(axml, poolOffset + poolSize, axml.size - poolOffset - poolSize)
+        return out.toByteArray()
+    }
+
+    private fun rebuildApkStrippingSignatures(
+        context: Context,
+        rawApkBytes: ByteArray,
+        signerLabel: String,
+        replacements: Map<String, ByteArray>
+    ): ByteArray {
         val cleanedUnsigned = ByteArrayOutputStream().use { baos ->
             ZipOutputStream(baos).use { zos ->
                 ZipInputStream(rawApkBytes.inputStream()).use { zis ->
@@ -189,7 +466,8 @@ object OnDeviceApkBuilder {
                                 name.endsWith(".EC", ignoreCase = true) ||
                                 name.equals("META-INF/MANIFEST.MF", ignoreCase = true))
                         if (!entry.isDirectory && !isOldSig) {
-                            val data = zis.readBytes()
+                            val original = zis.readBytes()
+                            val data = replacements[name] ?: original
                             if (entry.method == ZipEntry.STORED) {
                                 writeStoredAlignedEntry(zos, name, data, currentStream = baos)
                             } else {

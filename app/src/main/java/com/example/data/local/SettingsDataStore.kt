@@ -191,6 +191,8 @@ class SettingsDataStore(private val context: Context) {
             put("showProgressBar", c.showProgressBar)
             put("customUserAgent", c.customUserAgent)
             put("customJsInjection", c.customJsInjection)
+            put("deepLinkScheme", c.deepLinkScheme)
+            put("enableShareTarget", c.enableShareTarget)
             put("enableSplashScreen", c.enableSplashScreen)
             put("splashBgHex", c.splashBgHex)
             put("splashTagline", c.splashTagline)
@@ -246,6 +248,8 @@ class SettingsDataStore(private val context: Context) {
                 showProgressBar = obj.optBoolean("showProgressBar", true),
                 customUserAgent = obj.optString("customUserAgent", ""),
                 customJsInjection = obj.optString("customJsInjection", ""),
+                deepLinkScheme = obj.optString("deepLinkScheme", ""),
+                enableShareTarget = obj.optBoolean("enableShareTarget", false),
                 enableSplashScreen = obj.optBoolean("enableSplashScreen", true),
                 splashBgHex = obj.optString("splashBgHex", "#0B111E"),
                 splashTagline = obj.optString("splashTagline", "Powered by XD AI Studio"),

@@ -402,6 +402,14 @@ object AndroidProjectGenerator {
                     )
                 } else {
                     files += extracted
+                    if (config.zipIsNodeProject &&
+                        extracted.none { it.path.equals("web-src/.npmrc", ignoreCase = true) }
+                    ) {
+                        files += GeneratedFile(
+                            path = "web-src/.npmrc",
+                            bytes = "legacy-peer-deps=true\n".toByteArray(Charsets.UTF_8)
+                        )
+                    }
                 }
             }
         }
@@ -474,7 +482,7 @@ object AndroidProjectGenerator {
                   - name: Build Web Project to Android Assets
                     run: |
                       cd web-src
-                      if [ -f package-lock.json ]; then npm ci --no-audit --no-fund || npm install --no-audit --no-fund; else npm install --no-audit --no-fund; fi
+                      if [ -f package-lock.json ]; then npm ci --no-audit --no-fund || npm install --no-audit --no-fund --legacy-peer-deps; else npm install --no-audit --no-fund || npm install --no-audit --no-fund --legacy-peer-deps; fi
                       npx vite build --base=./ || npm run build -- --base=./ || npm run build
                       mkdir -p ../app/src/main/assets
                       if [ -d dist ]; then
@@ -510,7 +518,7 @@ object AndroidProjectGenerator {
 
                   - name: Install React Native Dependencies
                     run: |
-                      if [ -f package-lock.json ]; then npm ci --no-audit --no-fund || npm install --no-audit --no-fund; else npm install --no-audit --no-fund; fi
+                      if [ -f package-lock.json ]; then npm ci --no-audit --no-fund || npm install --no-audit --no-fund --legacy-peer-deps; else npm install --no-audit --no-fund || npm install --no-audit --no-fund --legacy-peer-deps; fi
                 """.trimEnd()
                 "CAPACITOR" -> """
                   - name: Set up Node.js for Capacitor
@@ -520,7 +528,7 @@ object AndroidProjectGenerator {
 
                   - name: Build Web App and Sync Capacitor Android
                     run: |
-                      if [ -f package-lock.json ]; then npm ci --no-audit --no-fund || npm install --no-audit --no-fund; else npm install --no-audit --no-fund; fi
+                      if [ -f package-lock.json ]; then npm ci --no-audit --no-fund || npm install --no-audit --no-fund --legacy-peer-deps; else npm install --no-audit --no-fund || npm install --no-audit --no-fund --legacy-peer-deps; fi
                       npm run build --if-present
                       if [ -x ./node_modules/.bin/cap ]; then ./node_modules/.bin/cap sync android; else npx --yes @capacitor/cli sync android; fi
                 """.trimEnd()
@@ -908,6 +916,11 @@ object AndroidProjectGenerator {
     """.trimIndent()
     }
 
+    private fun sanitizeDeepLinkScheme(raw: String): String {
+        val cleaned = raw.trim().lowercase().removeSuffix("://").removeSuffix(":")
+        return if (cleaned.matches(Regex("[a-z][a-z0-9+.-]*"))) cleaned else ""
+    }
+
     private fun buildManifestXml(config: AppBuildConfig, hasCustomIcon: Boolean): String {
         val iconAttr = if (hasCustomIcon) {
             "@mipmap/ic_launcher"
@@ -947,6 +960,27 @@ object AndroidProjectGenerator {
             """.trimIndent()
         } else ""
 
+        val deepLinkScheme = sanitizeDeepLinkScheme(config.deepLinkScheme)
+        val deepLinkFilter = if (deepLinkScheme.isNotEmpty()) {
+            """
+                        <intent-filter>
+                            <action android:name="android.intent.action.VIEW" />
+                            <category android:name="android.intent.category.DEFAULT" />
+                            <category android:name="android.intent.category.BROWSABLE" />
+                            <data android:scheme="$deepLinkScheme" android:host="open" />
+                        </intent-filter>
+            """.trimIndent()
+        } else ""
+        val shareFilter = if (config.enableShareTarget) {
+            """
+                        <intent-filter>
+                            <action android:name="android.intent.action.SEND" />
+                            <category android:name="android.intent.category.DEFAULT" />
+                            <data android:mimeType="text/plain" />
+                        </intent-filter>
+            """.trimIndent()
+        } else ""
+
         return """
             <?xml version="1.0" encoding="utf-8"?>
             <manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -965,11 +999,14 @@ object AndroidProjectGenerator {
                         android:name=".MainActivity"
                         android:configChanges="orientation|screenSize|keyboardHidden"
                         android:exported="true"
+                        android:launchMode="singleTop"
                         android:screenOrientation="${config.orientation.manifestValue}">
                         <intent-filter>
                             <action android:name="android.intent.action.MAIN" />
                             <category android:name="android.intent.category.LAUNCHER" />
                         </intent-filter>
+                        $deepLinkFilter
+                        $shareFilter
                     </activity>
                 </application>
             </manifest>
@@ -1130,6 +1167,7 @@ object AndroidProjectGenerator {
                 private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
                 private var splashFinished = ${!config.enableSplashScreen}
                 private var firstPageFinished = false
+                private var pendingSharedText: String? = null
                 $interstitialFields
                 private val assetLoader by lazy {
                     WebViewAssetLoader.Builder()
@@ -1241,6 +1279,7 @@ object AndroidProjectGenerator {
                                 }
                                 swipeRefresh.isRefreshing = false
                                 progressBar?.visibility = View.GONE
+                                injectSharedText()
                                 val customJs = "${escapeKotlinString(config.customJsInjection.trim())}"
                                 if (customJs.isNotEmpty()) {
                                     view?.evaluateJavascript(customJs, null)
@@ -1394,7 +1433,58 @@ object AndroidProjectGenerator {
                         }
                     })
 
-                    webView.loadUrl("${escapeKotlinString(entryUrl)}")
+                    handleIncomingIntent(intent, true)
+                }
+
+                override fun onNewIntent(intent: Intent) {
+                    super.onNewIntent(intent)
+                    setIntent(intent)
+                    handleIncomingIntent(intent, false)
+                }
+
+                private fun handleIncomingIntent(incoming: Intent?, initial: Boolean) {
+                    val entry = "${escapeKotlinString(entryUrl)}"
+                    if (incoming?.action == Intent.ACTION_SEND && incoming.type == "text/plain") {
+                        val shared = incoming.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+                        if (shared.startsWith("http://") || shared.startsWith("https://")) {
+                            webView.loadUrl(shared)
+                            return
+                        }
+                        if (shared.isNotEmpty()) {
+                            pendingSharedText = shared
+                            if (initial) webView.loadUrl(entry) else injectSharedText()
+                            return
+                        }
+                    }
+                    val data = incoming?.data
+                    val scheme = "${sanitizeDeepLinkScheme(config.deepLinkScheme)}"
+                    if (data != null && scheme.isNotEmpty() && data.scheme == scheme) {
+                        val target = data.getQueryParameter("url")
+                        if (!target.isNullOrBlank() &&
+                            (target.startsWith("http://") || target.startsWith("https://"))
+                        ) {
+                            webView.loadUrl(target)
+                            return
+                        }
+                        val path = data.path.orEmpty().trim('/')
+                        if (path.isNotEmpty() && path != "open") {
+                            val query = data.query?.let { "?" + it }.orEmpty()
+                            webView.loadUrl(entry.trimEnd('/') + "/" + path + query)
+                            return
+                        }
+                    }
+                    if (initial) webView.loadUrl(entry)
+                }
+
+                private fun injectSharedText() {
+                    val text = pendingSharedText ?: return
+                    val quoted = org.json.JSONObject.quote(text)
+                    webView.evaluateJavascript(
+                        "window.__xdSharedText=" + quoted +
+                            ";window.dispatchEvent(new CustomEvent('xd-shared-text',{detail:" + quoted + "}));",
+                        null
+                    )
+                    pendingSharedText = null
                 }
 
                 $interstitialMethods
