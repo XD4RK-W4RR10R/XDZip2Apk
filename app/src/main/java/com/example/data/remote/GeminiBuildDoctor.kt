@@ -702,6 +702,50 @@ object GeminiBuildDoctor {
     // patch list -> validated full-file replacements the user confirms.
     // ---------------------------------------------------------------------
 
+    /**
+     * Rough confidence label for the diagnosis, from how much deterministic
+     * evidence matched. Shown in the dialog so users know how much to trust
+     * the one-tap fixes vs. the Gemini prose.
+     */
+    fun diagnosisConfidence(
+        log: String,
+        hints: List<String>,
+        autoFixes: List<AutoFixAction>
+    ): String {
+        val errorLines = extractErrorLines(log).size
+        return when {
+            autoFixes.isNotEmpty() && hints.isNotEmpty() ->
+                "High — a known error pattern matched and a one-tap fix exists"
+            hints.isNotEmpty() ->
+                "Medium — a known error pattern matched ($errorLines error line(s) found)"
+            errorLines > 0 ->
+                "Low — no known pattern matched; relying on Gemini's reading of $errorLines error line(s)"
+            else ->
+                "Low — no clear error lines were found in the log"
+        }
+    }
+
+    /** Lines added/removed between two file versions (multiset line diff). */
+    data class PatchDiffSummary(val linesAdded: Int, val linesRemoved: Int)
+
+    fun patchDiffSummary(oldContent: String, newContent: String): PatchDiffSummary {
+        fun counts(text: String): Map<String, Int> =
+            text.lineSequence().groupingBy { it }.eachCount()
+        val oldCounts = counts(oldContent)
+        val newCounts = counts(newContent)
+        var added = 0
+        var removed = 0
+        for ((line, count) in newCounts) {
+            val delta = count - (oldCounts[line] ?: 0)
+            if (delta > 0) added += delta
+        }
+        for ((line, count) in oldCounts) {
+            val delta = count - (newCounts[line] ?: 0)
+            if (delta > 0) removed += delta
+        }
+        return PatchDiffSummary(added, removed)
+    }
+
     /** A validated full-file replacement proposed by Gemini. */
     data class SourcePatch(
         val path: String,

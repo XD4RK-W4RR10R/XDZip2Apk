@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import android.net.Uri
@@ -31,6 +34,7 @@ import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
@@ -41,6 +45,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
@@ -154,6 +159,8 @@ fun BuildsScreen(
         )
     }
     var filter by remember { mutableStateOf(BuildFilter.ALL) }
+    var searchQuery by remember { mutableStateOf("") }
+    var sortNewestFirst by remember { mutableStateOf(true) }
     var inspectedRun by remember { mutableStateOf<WorkflowRun?>(null) }
     var aiFixRun by remember { mutableStateOf<WorkflowRun?>(null) }
     var showApkTools by remember { mutableStateOf(false) }
@@ -161,15 +168,48 @@ fun BuildsScreen(
     var showPlayListing by remember { mutableStateOf(false) }
     // AI source-patch attempts per failed run, capped in the dialog.
     val aiPatchAttempts = remember { mutableStateMapOf<Long, Int>() }
+    // Per-run AI attempt history + last diagnosis, kept while the screen lives
+    // so reopening the dialog does not lose them.
+    val aiAttemptHistory = remember { mutableStateMapOf<Long, List<String>>() }
+    val aiDiagnoses = remember { mutableStateMapOf<Long, String>() }
     val githubToken by viewModel.githubToken.collectAsState()
     val currentConfig by viewModel.config.collectAsState()
 
-    val filteredRuns = remember(runs, filter) {
-        when (filter) {
+    val filteredRuns = remember(runs, filter, searchQuery, sortNewestFirst) {
+        val byStatus = when (filter) {
             BuildFilter.ALL -> runs
             BuildFilter.RUNNING -> runs.filter { it.status == "in_progress" || it.status == "queued" || it.status == "waiting" }
             BuildFilter.SUCCESS -> runs.filter { it.conclusion == "success" }
             BuildFilter.FAILED -> runs.filter { it.conclusion == "failure" || it.conclusion == "timed_out" }
+        }
+        val query = searchQuery.trim().lowercase()
+        val bySearch = if (query.isBlank()) byStatus else byStatus.filter { run ->
+            listOf(run.displayTitle, run.name, run.headBranch, run.event)
+                .any { it?.lowercase()?.contains(query) == true } ||
+                run.runNumber.toString().contains(query)
+        }
+        // GitHub returns newest first.
+        if (sortNewestFirst) bySearch else bySearch.reversed()
+    }
+
+    val filteredRecords = remember(buildRecords, filter, searchQuery, sortNewestFirst) {
+        val byStatus = when (filter) {
+            BuildFilter.ALL -> buildRecords
+            BuildFilter.RUNNING -> buildRecords.filter { it.status == "TRIGGERED" }
+            BuildFilter.SUCCESS -> buildRecords.filter { it.status == "SUCCESS" }
+            BuildFilter.FAILED -> buildRecords.filter { it.status == "FAILED" }
+        }
+        val query = searchQuery.trim().lowercase()
+        val bySearch = if (query.isBlank()) byStatus else byStatus.filter { record ->
+            record.appName.lowercase().contains(query) ||
+                record.packageName.lowercase().contains(query) ||
+                record.sourceLabel.lowercase().contains(query) ||
+                record.versionName.lowercase().contains(query)
+        }
+        if (sortNewestFirst) {
+            bySearch.sortedByDescending { it.createdAt }
+        } else {
+            bySearch.sortedBy { it.createdAt }
         }
     }
 
@@ -198,7 +238,71 @@ fun BuildsScreen(
                     },
                     border = BorderStroke(
                         1.dp,
-                        if (selectedTab == BuildsSectionTab.BUILT_APPS) {
+                        item {
+            Column {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    label = { Text("Search builds") },
+                    placeholder = { Text("App name, package, branch, run #…") },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Search, contentDescription = null)
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("builds_search_field")
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BuildFilter.entries.forEach { item ->
+                        FilterChip(
+                            selected = filter == item,
+                            onClick = { filter = item },
+                            label = { Text(item.label) },
+                            modifier = Modifier.testTag("builds_status_filter_${item.name.lowercase()}")
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (selectedTab == BuildsSectionTab.BUILT_APPS) {
+                            "${filteredRecords.size} of ${buildRecords.size} builds"
+                        } else {
+                            "${filteredRuns.size} of ${runs.size} runs"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(
+                        onClick = { sortNewestFirst = !sortNewestFirst },
+                        modifier = Modifier.testTag("builds_sort_toggle")
+                    ) {
+                        Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(if (sortNewestFirst) "Newest first" else "Oldest first")
+                    }
+                }
+            }
+        }
+
+        if (selectedTab == BuildsSectionTab.BUILT_APPS) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.outlineVariant
@@ -323,8 +427,20 @@ fun BuildsScreen(
                         onAction = onNavigateToStudio
                     )
                 }
+            } else if (filteredRecords.isEmpty()) {
+                item {
+                    EmptyBuildsCard(
+                        title = "No Builds Match",
+                        message = "No built app matches the current search and status filter.",
+                        actionLabel = "Clear Search",
+                        onAction = {
+                            searchQuery = ""
+                            filter = BuildFilter.ALL
+                        }
+                    )
+                }
             } else {
-                items(buildRecords, key = { it.id }) { record ->
+                items(filteredRecords, key = { it.id }) { record ->
                     BuildRecordCard(
                         record = record,
                         onShareApk = { onShareBuildApk(record) },
@@ -485,6 +601,13 @@ fun BuildsScreen(
             onPatchAttempt = {
                 aiPatchAttempts[run.id] = (aiPatchAttempts[run.id] ?: 0) + 1
             },
+            attemptHistory = aiAttemptHistory[run.id].orEmpty(),
+            onAttemptEvent = { event ->
+                aiAttemptHistory[run.id] =
+                    (aiAttemptHistory[run.id].orEmpty() + event).takeLast(12)
+            },
+            rememberedDiagnosis = aiDiagnoses[run.id],
+            onDiagnosis = { text -> aiDiagnoses[run.id] = text },
             onDismiss = { aiFixRun = null }
         )
     }
@@ -499,6 +622,60 @@ fun BuildsScreen(
 
     if (showPlayListing) {
         PlayListingDialog(onDismiss = { showPlayListing = false })
+    }
+}
+
+private fun relativeTimeText(epochMs: Long): String {
+    if (epochMs <= 0L) return ""
+    val diffMs = System.currentTimeMillis() - epochMs
+    val minutes = diffMs / 60_000L
+    return when {
+        diffMs < 60_000L -> "just now"
+        minutes < 60L -> "${minutes}m ago"
+        minutes < 24L * 60L -> "${minutes / 60L}h ago"
+        minutes < 7L * 24L * 60L -> "${minutes / (24L * 60L)}d ago"
+        else -> SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(epochMs))
+    }
+}
+
+private fun parseIsoEpochMs(value: String?): Long? {
+    if (value.isNullOrBlank()) return null
+    val patterns = listOf("yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
+    for (pattern in patterns) {
+        val parsed = runCatching {
+            val format = SimpleDateFormat(pattern, Locale.US)
+            format.timeZone = java.util.TimeZone.getTimeZone("UTC")
+            format.parse(value)?.time
+        }.getOrNull()
+        if (parsed != null) return parsed
+    }
+    return null
+}
+
+private fun durationText(startMs: Long?, endMs: Long?): String? {
+    if (startMs == null || endMs == null || endMs < startMs) return null
+    val totalSeconds = (endMs - startMs) / 1000L
+    return when {
+        totalSeconds < 60L -> "${totalSeconds}s"
+        totalSeconds < 3600L -> "${totalSeconds / 60L}m ${totalSeconds % 60L}s"
+        else -> "${totalSeconds / 3600L}h ${(totalSeconds % 3600L) / 60L}m"
+    }
+}
+
+private fun copyToClipboard(context: Context, label: String, text: String) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
+    Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+}
+
+private fun sharePlainText(context: Context, subject: String, text: String) {
+    runCatching {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(Intent.createChooser(intent, subject))
     }
 }
 
@@ -583,7 +760,8 @@ private fun BuildRecordCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "v${record.versionName} (${record.versionCode}) • $dateText",
+                        text = "v${record.versionName} (${record.versionCode}) • $dateText" +
+                            " • ${relativeTimeText(record.createdAt)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -683,7 +861,63 @@ private fun BuildRecordCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val cardContext = LocalContext.current
+                if (!record.errorMessage.isNullOrBlank()) {
+                    OutlinedButton(
+                        onClick = {
+                            copyToClipboard(
+                                cardContext,
+                                "${record.appName} build error",
+                                record.errorMessage
+                            )
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("copy_error_${record.id}")
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Copy Error")
+                    }
+                }
+                OutlinedButton(
+                    onClick = {
+                        sharePlainText(
+                            cardContext,
+                            "${record.appName} build summary",
+                            buildString {
+                                appendLine("${record.appName} v${record.versionName} (${record.versionCode})")
+                                appendLine("Package: ${record.packageName}")
+                                appendLine("Status: $statusLabel")
+                                appendLine("Mode: ${record.buildMode}")
+                                appendLine("Source: ${record.sourceLabel}")
+                                if (record.fileSizeBytes > 0L) {
+                                    appendLine("Size: ${formatFileSize(record.fileSizeBytes)}")
+                                }
+                                appendLine("Built: $dateText (${relativeTimeText(record.createdAt)})")
+                                if (!record.errorMessage.isNullOrBlank()) {
+                                    appendLine("Error: ${record.errorMessage}")
+                                }
+                            }.trim()
+                        )
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("share_summary_${record.id}")
+                ) {
+                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Share Summary")
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -842,6 +1076,20 @@ private fun WorkflowRunCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    val runStartMs = parseIsoEpochMs(run.createdAt)
+                    val runEndMs = parseIsoEpochMs(run.updatedAt)
+                    val runDuration = durationText(runStartMs, runEndMs)
+                    val runRelative = runStartMs?.let { relativeTimeText(it) }.orEmpty()
+                    if (runRelative.isNotBlank() || runDuration != null) {
+                        Text(
+                            text = listOfNotNull(
+                                runRelative.ifBlank { null },
+                                runDuration?.let { "took $it" }
+                            ).joinToString(" • "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 BuildStatusPill(status = run.status, conclusion = run.conclusion)
@@ -1024,6 +1272,10 @@ private fun AiFixDialog(
     onApplyAutoFix: (GeminiBuildDoctor.AutoFixAction) -> Unit,
     patchAttempts: Int,
     onPatchAttempt: () -> Unit,
+    attemptHistory: List<String> = emptyList(),
+    onAttemptEvent: (String) -> Unit = {},
+    rememberedDiagnosis: String? = null,
+    onDiagnosis: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1043,13 +1295,16 @@ private fun AiFixDialog(
     var buildLog by remember { mutableStateOf("") }
     var hints by remember { mutableStateOf<List<String>>(emptyList()) }
     var autoFixes by remember { mutableStateOf<List<GeminiBuildDoctor.AutoFixAction>>(emptyList()) }
-    var diagnosis by remember { mutableStateOf<String?>(null) }
+    var diagnosis by remember(run.id) { mutableStateOf(rememberedDiagnosis) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var isLoadingLog by remember { mutableStateOf(true) }
     var isAskingGemini by remember { mutableStateOf(false) }
     var isPatching by remember { mutableStateOf(false) }
     var pendingPatches by remember {
         mutableStateOf<List<GeminiBuildDoctor.SourcePatch>>(emptyList())
+    }
+    var pendingPatchOriginals by remember {
+        mutableStateOf<Map<String, String>>(emptyMap())
     }
     var patchStatus by remember { mutableStateOf<String?>(null) }
 
@@ -1184,6 +1439,61 @@ private fun AiFixDialog(
                                     color = ForgeAmber,
                                     modifier = Modifier.padding(10.dp)
                                 )
+                            }
+                        }
+                    }
+
+                    if (!isLoadingLog && buildLog.isNotBlank()) {
+                        item {
+                            Column {
+                                Text(
+                                    text = "Diagnosis confidence: " +
+                                        GeminiBuildDoctor.diagnosisConfidence(
+                                            buildLog, hints, autoFixes
+                                        ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        copyToClipboard(
+                                            context,
+                                            "Build #${run.runNumber} error log",
+                                            GeminiBuildDoctor.extractErrorLines(buildLog)
+                                                .joinToString("\n")
+                                                .ifBlank { buildLog.takeLast(8000) }
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("ai_fix_copy_log_button")
+                                ) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Copy Error Log")
+                                }
+                            }
+                        }
+                    }
+
+                    if (attemptHistory.isNotEmpty()) {
+                        item {
+                            Column {
+                                Text(
+                                    text = "Attempt history",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = ForgeIndigo,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                attemptHistory.forEach { event ->
+                                    Text(
+                                        text = "• $event",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
@@ -1345,6 +1655,10 @@ private fun AiFixDialog(
                                         return@launch
                                     }
                                     onPatchAttempt()
+                                    onAttemptEvent(
+                                        "Attempt ${patchAttempts + 1}: asked Gemini to patch " +
+                                            files.keys.joinToString(", ")
+                                    )
                                     GeminiBuildDoctor.requestSourcePatches(
                                         apiKey = geminiKey,
                                         log = buildLog,
@@ -1355,16 +1669,26 @@ private fun AiFixDialog(
                                             "${run.headBranch ?: "main"}."
                                     ).onSuccess { patches ->
                                         if (patches.isEmpty()) {
+                                            onAttemptEvent("Attempt ${patchAttempts + 1}: no valid patch returned")
                                             patchStatus = "Gemini returned no valid patch " +
                                                 "for this failure. Nothing was changed. " +
                                                 "Try Ask Gemini, or fix the files manually."
                                         } else {
                                             pendingPatches = patches
+                                            pendingPatchOriginals = files
+                                            onAttemptEvent(
+                                                "Attempt ${patchAttempts + 1}: patch proposed for " +
+                                                    patches.joinToString(", ") { it.path }
+                                            )
                                             patchStatus = "Gemini proposes changing " +
                                                 "${patches.size} file(s). Review below, " +
                                                 "then confirm to push and rebuild."
                                         }
                                     }.onFailure { error ->
+                                        onAttemptEvent(
+                                            "Attempt ${patchAttempts + 1} failed: " +
+                                                (error.localizedMessage ?: "unknown error")
+                                        )
                                         patchStatus = error.localizedMessage
                                             ?: "AI auto-fix failed."
                                     }
@@ -1441,9 +1765,14 @@ private fun AiFixDialog(
                                         .fillMaxWidth()
                                         .padding(bottom = 6.dp)
                                 ) {
+                                    val diff = GeminiBuildDoctor.patchDiffSummary(
+                                        pendingPatchOriginals[patch.path].orEmpty(),
+                                        patch.newContent
+                                    )
                                     Text(
-                                        text = "${patch.path} " +
-                                            "(${patch.newContent.length} chars)",
+                                        text = "${patch.path}\n" +
+                                            "+${diff.linesAdded} / -${diff.linesRemoved} lines • " +
+                                            "${patch.newContent.length} chars",
                                         fontFamily = JetBrainsMonoFamily,
                                         style = MaterialTheme.typography.bodySmall,
                                         modifier = Modifier.padding(10.dp)
@@ -1463,7 +1792,9 @@ private fun AiFixDialog(
                                                 repoFullName = activeRepo,
                                                 patches = pendingPatches
                                             ).onSuccess { sha ->
+                                                onAttemptEvent("Fix pushed (${sha.take(7)}), rebuild triggered")
                                                 pendingPatches = emptyList()
+                                                pendingPatchOriginals = emptyMap()
                                                 patchStatus = "Fix pushed " +
                                                     "(${sha.take(7)}). A new build was " +
                                                     "triggered on GitHub Actions."
@@ -1489,7 +1820,9 @@ private fun AiFixDialog(
                                 }
                                 OutlinedButton(
                                     onClick = {
+                                        onAttemptEvent("Proposed patch discarded by user")
                                         pendingPatches = emptyList()
+                                        pendingPatchOriginals = emptyMap()
                                         patchStatus = "Patch discarded. Nothing was changed."
                                     },
                                     enabled = !isPatching,
@@ -1523,7 +1856,11 @@ private fun AiFixDialog(
                                         "branch ${run.headBranch ?: "main"}. The app converts " +
                                         "AI Studio ZIP / HTML / URL projects into signed APK/AAB."
                                 )
-                                    .onSuccess { diagnosis = it }
+                                    .onSuccess {
+                                        diagnosis = it
+                                        onDiagnosis(it)
+                                        onAttemptEvent("Gemini diagnosis received")
+                                    }
                                     .onFailure { error ->
                                         statusMessage = error.localizedMessage
                                             ?: "Gemini diagnosis failed."

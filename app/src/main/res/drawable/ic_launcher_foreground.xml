@@ -1,33 +1,95 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  XD AI Studio launcher foreground.
+  Concept: an open ZIP package with its flaps spread and zipper down the
+  front, a glowing app tile rising out of it with a forge bolt on its
+  screen — a project archive transforming into a finished Android app.
+  No letters. Artwork stays inside the adaptive safe zone
+  (center 66dp of the 108dp canvas).
+-->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- App tile -->
+
+    <!-- Open package flaps (behind the rising app tile) -->
     <path
-        android:pathData="M30,22 L78,22 Q86,22 86,30 L86,78 Q86,86 78,86 L30,86 Q22,86 22,78 L22,30 Q22,22 30,22 Z"
-        android:fillColor="#00D084" />
-    <!-- Tile inner shade -->
+        android:pathData="M26,60 L24,47 L45,54 L49,60 Z"
+        android:fillColor="#00B37A" />
     <path
-        android:pathData="M30,22 L78,22 Q86,22 86,30 L86,54 L22,54 L22,30 Q22,22 30,22 Z"
-        android:fillColor="#00E69A" />
-    <!-- Zipper teeth -->
+        android:pathData="M82,60 L84,47 L63,54 L59,60 Z"
+        android:fillColor="#7C4DFF" />
+
+    <!-- Rising app tile -->
+    <path android:pathData="M38,58 L38,31 Q38,22 47,22 L61,22 Q70,22 70,31 L70,58 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="38"
+                android:startY="22"
+                android:endX="70"
+                android:endY="58"
+                android:type="linear">
+                <item android:offset="0" android:color="#FFB020" />
+                <item android:offset="0.55" android:color="#FF7A45" />
+                <item android:offset="1" android:color="#8B5CF6" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- App screen -->
     <path
-        android:pathData="M49,28 L59,28 L59,33 L49,33 Z M49,36 L59,36 L59,41 L49,41 Z M49,44 L59,44 L59,49 L49,49 Z"
-        android:fillColor="#06281B" />
+        android:pathData="M42.5,58 L42.5,32 Q42.5,26.5 48,26.5 L60,26.5 Q65.5,26.5 65.5,32 L65.5,58 Z"
+        android:fillColor="#0B1428"
+        android:fillAlpha="0.88" />
+
+    <!-- Forge bolt on the screen -->
+    <path
+        android:pathData="M57.5,30 L47.5,44 L53.5,44 L51,54 L61.5,39.5 L55.5,39.5 Z"
+        android:fillColor="#FFD166" />
+
+    <!-- Package body -->
+    <path android:pathData="M26,60 L82,60 L82,78 Q82,86 74,86 L34,86 Q26,86 26,78 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="26"
+                android:startY="60"
+                android:endX="82"
+                android:endY="86"
+                android:type="linear">
+                <item android:offset="0" android:color="#00E69A" />
+                <item android:offset="0.55" android:color="#00C98A" />
+                <item android:offset="1" android:color="#009E73" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Package top rim -->
+    <path
+        android:pathData="M26,60 L82,60 L82,66 L26,66 Z"
+        android:fillColor="#007A5C"
+        android:fillAlpha="0.55" />
+
+    <!-- Zipper teeth down the front -->
+    <path
+        android:pathData="M51.4,69 L56.6,69 L56.6,71.4 L51.4,71.4 Z M51.4,73.4 L56.6,73.4 L56.6,75.8 L51.4,75.8 Z M51.4,77.8 L56.6,77.8 L56.6,80.2 L51.4,80.2 Z M51.4,82.2 L56.6,82.2 L56.6,84.2 L51.4,84.2 Z"
+        android:fillColor="#06382B"
+        android:fillAlpha="0.75" />
+
     <!-- Zipper pull -->
     <path
-        android:pathData="M54,50 m-5,0 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0"
-        android:fillColor="#FFFFFF" />
-    <path
-        android:pathData="M54,53 m-2.2,0 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0"
-        android:fillColor="#06281B" />
-    <!-- Lightning bolt: instant native build -->
-    <path
-        android:pathData="M60,58 L42,80 L52,80 L48,90 L70,66 L59,66 L66,58 Z"
+        android:pathData="M54,60.2 m-3.1,0 a3.1,3.1 0 1,0 6.2,0 a3.1,3.1 0 1,0 -6.2,0"
         android:fillColor="#FFB020"
-        android:strokeColor="#06281B"
-        android:strokeWidth="2"
-        android:strokeLineJoin="round" />
+        android:strokeColor="#06382B"
+        android:strokeWidth="1.4" />
+
+    <!-- Sparks -->
+    <path
+        android:pathData="M33,30 L34.6,35.4 L40,37 L34.6,38.6 L33,44 L31.4,38.6 L26,37 L31.4,35.4 Z"
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="0.95" />
+    <path
+        android:pathData="M75,32 L76.2,36.3 L80.5,37.5 L76.2,38.7 L75,43 L73.8,38.7 L69.5,37.5 L73.8,36.3 Z"
+        android:fillColor="#FFD166" />
 </vector>

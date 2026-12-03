@@ -9,9 +9,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.NewReleases
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.DarkMode
@@ -72,7 +74,10 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.ui.components.BuildPushProgressDialog
 import com.example.ui.components.ForgeBoltMark
+import com.example.ui.components.ForgeBackground
+import com.example.ui.components.ForgeCutShape
 import com.example.ui.components.ForgeGradientBrush
+import com.example.ui.components.ZipperDivider
 import com.example.ui.components.InstantApkResultDialog
 import com.example.ui.screens.BuildsScreen
 import com.example.ui.screens.GitHubScreen
@@ -184,18 +189,9 @@ fun ApkForgeApp(
         }
     }
 
+    ForgeBackground {
     BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        MaterialTheme.colorScheme.background,
-                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                        MaterialTheme.colorScheme.background
-                    )
-                )
-            )
+        modifier = Modifier.fillMaxSize()
     ) {
         val useRail = maxWidth >= 600.dp
 
@@ -204,6 +200,7 @@ fun ApkForgeApp(
             containerColor = Color.Transparent,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
+                Column {
                 CenterAlignedTopAppBar(
                     title = {
                         Row(
@@ -217,7 +214,7 @@ fun ApkForgeApp(
                                     style = MaterialTheme.typography.titleLarge
                                 )
                                 Text(
-                                    text = "ZIP \u2192 NATIVE APK + AAB",
+                                    text = "\u26A1 ZIP \u2192 NATIVE APK + AAB",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.tertiary
                                 )
@@ -239,12 +236,25 @@ fun ApkForgeApp(
                         containerColor = Color.Transparent
                     )
                 )
+                ZipperDivider(
+                    modifier = Modifier.padding(horizontal = 18.dp)
+                )
+                }
             },
             bottomBar = {
                 if (!useRail) {
                     NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                        windowInsets = WindowInsets.navigationBars
+                        containerColor = Color.Transparent,
+                        windowInsets = WindowInsets.navigationBars,
+                        modifier = Modifier
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .clip(ForgeCutShape)
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.96f))
+                            .border(
+                                width = 1.dp,
+                                brush = ForgeGradientBrush,
+                                shape = ForgeCutShape
+                            )
                     ) {
                         NAV_TABS.forEach { tab ->
                             val selected = currentRoute == tab.route
@@ -252,22 +262,32 @@ fun ApkForgeApp(
                                 selected = selected,
                                 onClick = { navigateTo(tab.route) },
                                 icon = {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(50))
-                                            .then(
-                                                if (selected) Modifier.background(ForgeGradientBrush)
-                                                else Modifier
+                                    Box(contentAlignment = Alignment.TopEnd) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(ForgeCutShape)
+                                                .then(
+                                                    if (selected) Modifier.background(ForgeGradientBrush)
+                                                    else Modifier
+                                                )
+                                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                contentDescription = stringResource(tab.labelRes),
+                                                tint = if (selected) Color(0xFF06231A)
+                                                else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
-                                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = stringResource(tab.labelRes),
-                                            tint = if (selected) Color(0xFF06231A)
-                                            else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        }
+                                        if (selected) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Bolt,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.tertiary,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                        }
                                     }
                                 },
                                 label = { Text(stringResource(tab.labelRes)) },
@@ -293,7 +313,9 @@ fun ApkForgeApp(
                 if (useRail) {
                     NavigationRail(
                         containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                        modifier = Modifier.fillMaxHeight()
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .border(width = 1.dp, brush = ForgeGradientBrush)
                     ) {
                         NAV_TABS.forEach { tab ->
                             val selected = currentRoute == tab.route
@@ -301,10 +323,23 @@ fun ApkForgeApp(
                                 selected = selected,
                                 onClick = { navigateTo(tab.route) },
                                 icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = stringResource(tab.labelRes)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(ForgeCutShape)
+                                            .then(
+                                                if (selected) Modifier.background(ForgeGradientBrush)
+                                                else Modifier
+                                            )
+                                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = stringResource(tab.labelRes),
+                                            tint = if (selected) Color(0xFF06231A)
+                                            else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 },
                                 label = { Text(stringResource(tab.labelRes)) },
                                 modifier = Modifier.testTag(tab.testTag)
@@ -391,6 +426,8 @@ fun ApkForgeApp(
                 }
             }
         }
+    }
+
     }
 
     BuildPushProgressDialog(

@@ -25,6 +25,17 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -82,6 +93,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -107,6 +128,11 @@ import com.example.ui.theme.ForgeGradientEnd
 import com.example.ui.theme.ForgeGradientMid
 import com.example.ui.theme.ForgeGradientStart
 import com.example.ui.theme.ForgeIndigoContainer
+import com.example.ui.theme.ForgeGlowAmber
+import com.example.ui.theme.ForgeGlowEmerald
+import com.example.ui.theme.ForgeMintGlow
+import com.example.ui.theme.ForgeVioletHeat
+import com.example.ui.theme.ForgeZipperSteel
 import com.example.ui.theme.JetBrainsMonoFamily
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -119,14 +145,203 @@ val ForgeGradientBrush: Brush
         colors = listOf(ForgeGradientStart, ForgeGradientMid, ForgeGradientEnd)
     )
 
+/** Animated signature gradient: emerald tile breathing into amber spark. */
+@Composable
+fun rememberForgeAnimatedBrush(): Brush {
+    val transition = rememberInfiniteTransition(label = "forgeGradient")
+    val shift by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 4200, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "forgeGradientShift"
+    )
+    return Brush.linearGradient(
+        colors = listOf(ForgeGradientStart, ForgeMintGlow, ForgeGradientMid, ForgeGradientEnd, ForgeVioletHeat),
+        start = Offset(shift * 420f, 0f),
+        end = Offset(420f + shift * 420f, 320f)
+    )
+}
+
+/** Cut-corner forged tile shape: two clipped corners, two swept corners. */
+object ForgeCutShape : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val cut = minOf(size.minDimension * 0.16f, 26f * density.density)
+        val r = minOf(size.minDimension * 0.22f, 30f * density.density)
+        val path = Path().apply {
+            moveTo(cut, 0f)
+            lineTo(size.width - r, 0f)
+            quadraticBezierTo(size.width, 0f, size.width, r)
+            lineTo(size.width, size.height - cut)
+            lineTo(size.width - cut, size.height)
+            lineTo(r, size.height)
+            quadraticBezierTo(0f, size.height, 0f, size.height - r)
+            lineTo(0f, cut)
+            close()
+        }
+        return Outline.Generic(path)
+    }
+}
+
+/**
+ * Full-screen forge backdrop: ink gradient, dot grid, emerald/amber glow
+ * orbs and a faint oversized bolt watermark. Every screen inherits it
+ * through the scaffold, so the identity is present without screen edits.
+ */
+@Composable
+fun ForgeBackground(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val animated = rememberForgeAnimatedBrush()
+    Box(modifier = modifier.fillMaxSize().background(scheme.background)) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            // Vertical ink wash
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(scheme.background, scheme.surfaceVariant.copy(alpha = 0.45f), scheme.background)
+                )
+            )
+            // Glow orbs
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(ForgeGlowEmerald, Color.Transparent),
+                    center = Offset(size.width * 0.88f, size.height * 0.06f),
+                    radius = size.minDimension * 0.62f
+                ),
+                radius = size.minDimension * 0.62f,
+                center = Offset(size.width * 0.88f, size.height * 0.06f)
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(ForgeGlowAmber, Color.Transparent),
+                    center = Offset(size.width * 0.04f, size.height * 0.92f),
+                    radius = size.minDimension * 0.55f
+                ),
+                radius = size.minDimension * 0.55f,
+                center = Offset(size.width * 0.04f, size.height * 0.92f)
+            )
+            // Dot grid
+            val step = 26f * density
+            val dot = 1.4f * density
+            var x = step / 2f
+            while (x < size.width) {
+                var y = step / 2f
+                while (y < size.height) {
+                    drawCircle(
+                        color = scheme.onSurface.copy(alpha = 0.055f),
+                        radius = dot,
+                        center = Offset(x, y)
+                    )
+                    y += step
+                }
+                x += step
+            }
+            // Bolt watermark, top-right, very faint
+            val bw = size.minDimension * 0.52f
+            val bx = size.width - bw * 0.72f
+            val by = -bw * 0.18f
+            val bolt = Path().apply {
+                moveTo(bx + bw * 0.58f, by)
+                lineTo(bx + bw * 0.18f, by + bw * 0.56f)
+                lineTo(bx + bw * 0.44f, by + bw * 0.56f)
+                lineTo(bx + bw * 0.34f, by + bw)
+                lineTo(bx + bw * 0.84f, by + bw * 0.40f)
+                lineTo(bx + bw * 0.55f, by + bw * 0.40f)
+                close()
+            }
+            drawPath(path = bolt, brush = animated, alpha = 0.07f)
+        }
+        content()
+    }
+}
+
+/** Zipper-teeth divider: the ZIP motif as a horizontal rule with a pull. */
+@Composable
+fun ZipperDivider(modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    Box(modifier = modifier.fillMaxWidth().height(14.dp), contentAlignment = Alignment.Center) {
+        Canvas(modifier = Modifier.fillMaxWidth().height(14.dp)) {
+            val toothW = 9f * density
+            val toothH = 5f * density
+            val gap = 5f * density
+            val cy = size.height / 2f
+            var x = 0f
+            var up = true
+            while (x + toothW < size.width) {
+                drawRoundRect(
+                    color = if (up) ForgeZipperSteel.copy(alpha = 0.55f) else scheme.primary.copy(alpha = 0.65f),
+                    topLeft = Offset(x, if (up) cy - toothH - 1.5f * density else cy + 1.5f * density),
+                    size = Size(toothW, toothH),
+                    cornerRadius = CornerRadius(2f * density, 2f * density)
+                )
+                x += toothW + gap
+                up = !up
+            }
+            drawLine(
+                color = scheme.outline.copy(alpha = 0.35f),
+                start = Offset(0f, cy),
+                end = Offset(size.width, cy),
+                strokeWidth = 1f * density
+            )
+        }
+        // Zipper pull at centre
+        Box(
+            modifier = Modifier
+                .size(width = 22.dp, height = 12.dp)
+                .clip(RoundedCornerShape(50))
+                .background(ForgeGradientBrush),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 10.dp, height = 4.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xFF0A1F16))
+            )
+        }
+    }
+}
+
+/** Glass card with animated gradient border and cut corners. */
+@Composable
+fun GradientBorderCard(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(elevation = 10.dp, shape = ForgeCutShape, clip = false)
+            .clip(ForgeCutShape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        scheme.surface.copy(alpha = 0.97f),
+                        scheme.surfaceVariant.copy(alpha = 0.78f)
+                    )
+                )
+            )
+            .border(width = 1.dp, brush = rememberForgeAnimatedBrush(), shape = ForgeCutShape)
+    ) {
+        content()
+    }
+}
+
 /** Small bolt chip: the launcher-icon motif repeated as a section marker. */
 @Composable
 fun ForgeBoltMark(modifier: Modifier = Modifier, size: androidx.compose.ui.unit.Dp = 28.dp) {
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(9.dp))
-            .background(ForgeGradientBrush),
+            .shadow(elevation = 8.dp, shape = ForgeCutShape, clip = false)
+            .clip(ForgeCutShape)
+            .background(rememberForgeAnimatedBrush())
+            .border(1.dp, ForgeMintGlow.copy(alpha = 0.65f), ForgeCutShape),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -146,10 +361,17 @@ fun ForgePrimaryButton(
     enabled: Boolean = true,
     content: @Composable () -> Unit
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.965f else 1f,
+        label = "forgeButtonPress"
+    )
     Button(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(18.dp),
+        interactionSource = interaction,
+        shape = ForgeCutShape,
         colors = ButtonDefaults.buttonColors(
             containerColor = Color.Transparent,
             contentColor = Color(0xFF06231A),
@@ -157,15 +379,26 @@ fun ForgePrimaryButton(
             disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
         ),
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
+            .scale(scale)
+            .shadow(
+                elevation = if (enabled) 14.dp else 0.dp,
+                shape = ForgeCutShape,
+                clip = false
+            )
+            .clip(ForgeCutShape)
             .background(
-                if (enabled) ForgeGradientBrush
+                if (enabled) rememberForgeAnimatedBrush()
                 else Brush.linearGradient(
                     listOf(
                         MaterialTheme.colorScheme.surfaceVariant,
                         MaterialTheme.colorScheme.surfaceVariant
                     )
                 )
+            )
+            .border(
+                width = 1.dp,
+                color = if (enabled) ForgeMintGlow.copy(alpha = 0.7f) else Color.Transparent,
+                shape = ForgeCutShape
             )
     ) {
         content()
@@ -181,54 +414,46 @@ fun ForgeSectionCard(
     content: @Composable () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(26.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-        border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.22f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-    ) {
-        Box(
-            modifier = Modifier.background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        scheme.surface.copy(alpha = 0.96f),
-                        scheme.surfaceVariant.copy(alpha = 0.72f)
-                    )
-                )
-            )
-        ) {
-            Column(modifier = Modifier.padding(18.dp)) {
-                if (title != null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        ForgeBoltMark()
-                        Column(modifier = Modifier.weight(1f)) {
+    GradientBorderCard(modifier = modifier) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            if (title != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ForgeBoltMark()
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "XD://FORGE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.tertiary
+                        )
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = scheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!subtitle.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = title,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = scheme.onSurface
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant
                             )
-                            if (!subtitle.isNullOrBlank()) {
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = subtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = scheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        if (trailing != null) {
-                            trailing()
                         }
                     }
-                    Spacer(modifier = Modifier.height(14.dp))
+                    if (trailing != null) {
+                        trailing()
+                    }
                 }
-                content()
+                Spacer(modifier = Modifier.height(10.dp))
+                ZipperDivider()
+                Spacer(modifier = Modifier.height(12.dp))
             }
+            content()
         }
     }
 }
@@ -261,6 +486,24 @@ fun BuildStatusPill(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
+            if (status == "in_progress") {
+                val pulse = rememberInfiniteTransition(label = "pillPulse")
+                val alpha by pulse.animateFloat(
+                    initialValue = 0.35f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 650),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "pillPulseAlpha"
+                )
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(fg.copy(alpha = alpha))
+                )
+            }
             Icon(
                 imageVector = icon,
                 contentDescription = label,

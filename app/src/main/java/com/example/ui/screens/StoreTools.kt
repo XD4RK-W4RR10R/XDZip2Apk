@@ -373,6 +373,8 @@ fun PlayListingDialog(onDismiss: () -> Unit) {
                             onValueChange = { appName = it; copied = false },
                             label = { Text("App name") },
                             singleLine = true,
+                            isError = appName.length > 30,
+                            supportingText = { Text("${appName.length}/30 characters") },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("play_listing_name_input")
@@ -405,6 +407,8 @@ fun PlayListingDialog(onDismiss: () -> Unit) {
                             label = { Text("One-line purpose") },
                             placeholder = { Text("e.g. Track daily expenses easily") },
                             singleLine = true,
+                            isError = purpose.length > 80,
+                            supportingText = { Text("${purpose.length}/80 characters (short description)") },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("play_listing_purpose_input")
@@ -416,6 +420,12 @@ fun PlayListingDialog(onDismiss: () -> Unit) {
                             onValueChange = { featuresText = it; copied = false },
                             label = { Text("Key features (comma separated)") },
                             placeholder = { Text("Offline mode, Dark theme, Backup") },
+                            supportingText = {
+                                Text(
+                                    if (features.isEmpty()) "Add 3-5 features for a stronger listing"
+                                    else "${features.size} feature(s) — ${features.joinToString(", ")}"
+                                )
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("play_listing_features_input")
@@ -448,8 +458,35 @@ fun PlayListingDialog(onDismiss: () -> Unit) {
                             )
                         }
                         item {
+                            val words = listing.fullDescription.lowercase(Locale.US)
+                                .split(Regex("[^a-z0-9]+")).filter { it.isNotBlank() }
+                            val topKeyword = listing.keywords.maxByOrNull { kw ->
+                                words.count { it == kw }
+                            }
+                            val topCount = topKeyword?.let { kw -> words.count { it == kw } } ?: 0
+                            val density = if (words.isEmpty()) 0.0 else topCount * 100.0 / words.size
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = ForgeEmeraldContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = when {
+                                        topKeyword == null || topCount == 0 ->
+                                            "Keyword hint: your keywords do not appear in the full description yet — add them naturally."
+                                        density > 3.0 ->
+                                            "Keyword hint: '$topKeyword' appears $topCount times (${"%.1f".format(density)}%) — that may look like stuffing; keep it under ~3%."
+                                        else ->
+                                            "Keyword hint: '$topKeyword' appears $topCount times (${"%.1f".format(density)}%) — healthy density."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                        item {
                             ListingSection(
-                                "Keyword suggestions",
+                                "Keyword suggestions (${listing.keywords.size} keywords)",
                                 listing.keywords.joinToString(", ")
                             )
                         }
@@ -477,7 +514,7 @@ fun PlayListingDialog(onDismiss: () -> Unit) {
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (copied) "Copied" else "Copy Listing")
+                            Text(if (copied) "Copied All" else "Copy All")
                         }
                         OutlinedButton(
                             onClick = { shareText(context, listing.title, listing.asText()) },
@@ -498,18 +535,40 @@ fun PlayListingDialog(onDismiss: () -> Unit) {
 
 @Composable
 private fun ListingSection(label: String, body: String) {
+    val context = LocalContext.current
+    var sectionCopied by remember(body) { mutableStateOf(false) }
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = ForgeEmerald,
-                fontWeight = FontWeight.SemiBold
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = ForgeEmerald,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = {
+                        copyToClipboard(context, label, body)
+                        sectionCopied = true
+                    },
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        if (sectionCopied) Icons.Rounded.CheckCircle else Icons.Rounded.ContentCopy,
+                        contentDescription = "Copy $label",
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
             Spacer(modifier = Modifier.height(4.dp))
             Text(text = body, style = MaterialTheme.typography.bodyMedium)
         }

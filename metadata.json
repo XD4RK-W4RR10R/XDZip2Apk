@@ -1,6 +1,0 @@
-{
-  "name": "XD AI Studio",
-  "description": "XD AI Studio — Convert AI Studio ZIP, HTML, website URLs and native Android projects into signed native APK & AAB on-device, via GitHub Actions, or your own build server.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}

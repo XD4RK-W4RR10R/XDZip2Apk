@@ -1,10 +1,46 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="rectangle">
-    <gradient
-        android:angle="315"
-        android:startColor="#0B1220"
-        android:centerColor="#101B33"
-        android:endColor="#1B2450"
-        android:type="linear" />
-</shape>
+<!--
+  XD AI Studio launcher background: deep ink navy diagonal gradient with
+  soft emerald / amber / violet glows behind the open-package logo.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Ink navy base -->
+    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="0"
+                android:startY="0"
+                android:endX="108"
+                android:endY="108"
+                android:type="linear">
+                <item android:offset="0" android:color="#050A16" />
+                <item android:offset="0.55" android:color="#0D1B36" />
+                <item android:offset="1" android:color="#211447" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Emerald glow, top-left -->
+    <path
+        android:pathData="M18,14 m-34,0 a34,34 0 1,0 68,0 a34,34 0 1,0 -68,0"
+        android:fillColor="#00D084"
+        android:fillAlpha="0.14" />
+
+    <!-- Amber glow, top-right -->
+    <path
+        android:pathData="M94,16 m-20,0 a20,20 0 1,0 40,0 a20,20 0 1,0 -40,0"
+        android:fillColor="#FFB020"
+        android:fillAlpha="0.10" />
+
+    <!-- Violet glow, bottom-right -->
+    <path
+        android:pathData="M94,96 m-38,0 a38,38 0 1,0 76,0 a38,38 0 1,0 -76,0"
+        android:fillColor="#8B5CF6"
+        android:fillAlpha="0.16" />
+</vector>

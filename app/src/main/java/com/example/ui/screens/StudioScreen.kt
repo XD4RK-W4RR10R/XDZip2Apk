@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -60,6 +61,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -137,6 +139,7 @@ fun StudioScreen(
     val customBuildServerKey by viewModel.customBuildServerKey.collectAsStateWithLifecycle()
     val isCompilingCustomServer by viewModel.isCompilingCustomServer.collectAsStateWithLifecycle()
     val customServerStatus by viewModel.customServerStatus.collectAsStateWithLifecycle()
+    val savedProjects by viewModel.savedProjects.collectAsStateWithLifecycle()
 
     var showPreview by remember { mutableStateOf(false) }
     var showYaml by remember { mutableStateOf(false) }
@@ -316,6 +319,80 @@ fun StudioScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFCBD5E1)
                     )
+                }
+            }
+        }
+
+
+        // Config completeness meter + recent projects
+        item {
+            val packageError = validatePackageName(config.packageName)
+            val sourceReady = when (config.sourceType) {
+                SourceType.WEB_URL -> validateWebsiteUrl(config.websiteUrl) == null
+                SourceType.HTML_CODE -> config.htmlContent.isNotBlank()
+                SourceType.PROJECT_ZIP -> config.zipFileName.isNotBlank()
+            }
+            val signingReady = when (config.signingMode) {
+                SigningMode.CUSTOM_KEYSTORE -> config.keystoreUriString.isNotBlank()
+                else -> true
+            }
+            val checks = listOf(
+                "Source" to sourceReady,
+                "App name" to config.appName.isNotBlank(),
+                "Package" to (packageError == null),
+                "Icon" to config.iconUriString.isNotBlank(),
+                "Signing" to signingReady,
+                "Version" to (config.versionName.isNotBlank() && config.versionCode >= 1)
+            )
+            val doneCount = checks.count { it.second }
+            val percent = doneCount * 100 / checks.size
+            ForgeSectionCard(
+                title = "Build Readiness — $percent%",
+                subtitle = if (percent == 100) "Everything is set. Ready to build." else "Complete the missing items for a clean build"
+            ) {
+                LinearProgressIndicator(
+                    progress = { doneCount.toFloat() / checks.size },
+                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50))
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    checks.forEach { (label, ok) ->
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (ok) ForgeEmerald.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, if (ok) ForgeEmerald.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = if (ok) ForgeEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(label, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+                val recent = savedProjects.sortedByDescending { it.updatedAt }.take(5)
+                if (recent.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text("Recent projects — tap to load", style = MaterialTheme.typography.titleSmall)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        recent.forEach { project ->
+                            FilterChip(
+                                selected = project.id != 0L && project.id == config.id,
+                                onClick = { viewModel.loadProjectConfig(project) },
+                                label = { Text(project.appName.ifBlank { "Untitled" }, maxLines = 1) },
+                                modifier = Modifier.testTag("recent_project_${project.id}")
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -748,12 +825,17 @@ fun StudioScreen(
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
+                val packageNameError = validatePackageName(config.packageName)
                 OutlinedTextField(
                     value = config.packageName,
                     onValueChange = { v -> viewModel.updateConfig { it.copy(packageName = v) } },
                     label = { Text("Package Name (Application ID)") },
                     placeholder = { Text("com.example.myapp") },
                     singleLine = true,
+                    isError = packageNameError != null,
+                    supportingText = {
+                        Text(packageNameError ?: "Lowercase letters, digits and dots — at least two parts")
+                    },
                     textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFamily),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -787,6 +869,26 @@ fun StudioScreen(
                             .weight(1f)
                             .testTag("version_code_input")
                     )
+                }
+
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { viewModel.updateConfig { it.copy(versionCode = it.versionCode + 1) } },
+                        modifier = Modifier.testTag("version_code_plus_one")
+                    ) { Text("+1 Version Code", style = MaterialTheme.typography.labelSmall) }
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.updateConfig {
+                                it.copy(
+                                    versionName = bumpPatchVersion(it.versionName),
+                                    versionCode = it.versionCode + 1
+                                )
+                            }
+                        },
+                        modifier = Modifier.testTag("version_bump_patch")
+                    ) { Text("Bump Patch + Code", style = MaterialTheme.typography.labelSmall) }
                 }
 
                 if (!isNativeProject) {
@@ -1886,6 +1988,30 @@ private fun EngineSwitchRow(
 
 
 /** Returns an inline error message for an invalid website URL, or null if OK. */
+private fun validatePackageName(raw: String): String? {
+    val value = raw.trim()
+    if (value.isBlank()) return "Package name is required"
+    if (value != raw) return "Remove spaces at the start or end"
+    val parts = value.split(".")
+    if (parts.size < 2) return "Use at least two parts, e.g. com.example.myapp"
+    val segment = Regex("[a-z][a-z0-9_]*")
+    if (parts.any { !segment.matches(it) }) {
+        return "Each part must start with a lowercase letter (a-z, 0-9, _ only)"
+    }
+    return null
+}
+
+private fun bumpPatchVersion(raw: String): String {
+    val parts = raw.trim().split(".").map { it.filter { c -> c.isDigit() }.toIntOrNull() }
+    return if (parts.size >= 3 && parts.all { it != null }) {
+        "${parts[0]}.${parts[1]}.${(parts[2] ?: 0) + 1}"
+    } else if (parts.size == 2 && parts.all { it != null }) {
+        "${parts[0]}.${parts[1]}.1"
+    } else {
+        "1.0.1"
+    }
+}
+
 private fun validateWebsiteUrl(raw: String): String? {
     val url = raw.trim()
     if (url.isBlank()) return "Enter your website URL, e.g. https://yourdomain.com"

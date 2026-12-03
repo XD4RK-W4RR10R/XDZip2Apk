@@ -85,13 +85,14 @@ private val LightColorScheme = lightColorScheme(
     scrim = Color(0xFF101A2A)
 )
 
-// Chunky, hand-finished radii: tiles and panels, not stock Material cards.
+// Asymmetric cut-corner radii: forged tiles with two clipped corners,
+// a silhouette no stock Material theme uses.
 val ApkForgeShapes = Shapes(
-    extraSmall = RoundedCornerShape(12.dp),
-    small = RoundedCornerShape(16.dp),
-    medium = RoundedCornerShape(22.dp),
-    large = RoundedCornerShape(28.dp),
-    extraLarge = RoundedCornerShape(36.dp)
+    extraSmall = RoundedCornerShape(topStart = 4.dp, topEnd = 12.dp, bottomEnd = 4.dp, bottomStart = 12.dp),
+    small = RoundedCornerShape(topStart = 6.dp, topEnd = 16.dp, bottomEnd = 6.dp, bottomStart = 16.dp),
+    medium = RoundedCornerShape(topStart = 8.dp, topEnd = 22.dp, bottomEnd = 8.dp, bottomStart = 22.dp),
+    large = RoundedCornerShape(topStart = 10.dp, topEnd = 28.dp, bottomEnd = 10.dp, bottomStart = 28.dp),
+    extraLarge = RoundedCornerShape(topStart = 14.dp, topEnd = 36.dp, bottomEnd = 14.dp, bottomStart = 36.dp)
 )
 
 @Composable

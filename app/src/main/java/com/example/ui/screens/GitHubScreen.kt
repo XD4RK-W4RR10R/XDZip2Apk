@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -28,6 +31,7 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.FolderZip
@@ -110,6 +114,8 @@ fun GitHubScreen(
     val savedServerUrl by viewModel.customBuildServerUrl.collectAsStateWithLifecycle()
     val savedServerKey by viewModel.customBuildServerKey.collectAsStateWithLifecycle()
     val customServerStatus by viewModel.customServerStatus.collectAsStateWithLifecycle()
+    val workflowRuns by viewModel.workflowRuns.collectAsStateWithLifecycle()
+    var copiedLinkLabel by remember { mutableStateOf("") }
 
     var profileName by remember(localProfile.displayName) { mutableStateOf(localProfile.displayName) }
     var profileEmail by remember(localProfile.email) { mutableStateOf(localProfile.email) }
@@ -141,6 +147,76 @@ fun GitHubScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+
+        // Connection status summary + copy setup links
+        item {
+            ForgeSectionCard(
+                title = "Connection Status",
+                subtitle = "Token, builder repo and last cloud build at a glance"
+            ) {
+                val activeRepoInfo = repos.firstOrNull { it.fullName.equals(activeRepo, ignoreCase = true) }
+                val lastRun = workflowRuns.firstOrNull()
+                Text(
+                    text = when {
+                        user != null -> "GitHub: connected as @${user.login}"
+                        token.isNotBlank() -> "GitHub: token saved (not verified yet)"
+                        else -> "GitHub: not connected"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (user != null) ForgeEmerald else MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Required token scopes: repo + workflow (push files, trigger Actions)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = if (activeRepo.isBlank()) {
+                        "Builder repo: none selected (auto-created on first build)"
+                    } else {
+                        "Builder repo: $activeRepo" +
+                            (activeRepoInfo?.let { if (it.private) " (private)" else " (public)" } ?: "")
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = JetBrainsMonoFamily
+                )
+                Text(
+                    text = if (lastRun == null) {
+                        "Last cloud build: no run loaded yet — open Builds to refresh"
+                    } else {
+                        "Last cloud build: #${lastRun.runNumber} " +
+                            (lastRun.conclusion ?: lastRun.status ?: "unknown")
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Text("Copy setup links", style = MaterialTheme.typography.titleSmall)
+                Spacer(modifier = Modifier.height(6.dp))
+                listOf(
+                    "GitHub token" to "https://github.com/settings/tokens/new?scopes=repo,workflow&description=XDAIStudio",
+                    "Gemini API key" to "https://aistudio.google.com/apikey",
+                    "Appetize token" to "https://appetize.io"
+                ).forEach { (label, url) ->
+                    OutlinedButton(
+                        onClick = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            clipboard?.setPrimaryClip(ClipData.newPlainText(label, url))
+                            copiedLinkLabel = label
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("copy_setup_link_$label")
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (copiedLinkLabel == label) "Copied: $label link" else "Copy $label link")
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+            }
+        }
+
         // Local Phone Account & Persistence Card
         item {
             ForgeSectionCard(

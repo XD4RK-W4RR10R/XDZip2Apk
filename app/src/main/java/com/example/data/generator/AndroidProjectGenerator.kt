@@ -443,7 +443,7 @@ object AndroidProjectGenerator {
         } else {
             rawAlias
         }
-        val gradleVersion = detectedGradleVersion ?: if (isNativeZip) "9.3.1" else "8.10.2"
+        val gradleVersion = detectedGradleVersion ?: if (isNativeZip) "9.7.0" else "8.10.2"
 
         val gradleTasks = when (config.buildTarget) {
             BuildTarget.RELEASE_APK -> "assembleRelease"
@@ -761,14 +761,14 @@ object AndroidProjectGenerator {
                 it.path.equals("android/gradle/libs.versions.toml", ignoreCase = true)
         }?.bytes?.toString(Charsets.UTF_8)
         if (libsToml != null && Regex("""agp\s*=\s*["']9\.""").containsMatchIn(libsToml)) {
-            return "9.3.1"
+            return "9.7.0"
         }
         val rootBuild = entries.firstOrNull {
             it.path.equals("build.gradle.kts", ignoreCase = true) || it.path.equals("build.gradle", ignoreCase = true) ||
                 it.path.equals("android/build.gradle.kts", ignoreCase = true) || it.path.equals("android/build.gradle", ignoreCase = true)
         }?.bytes?.toString(Charsets.UTF_8)
         if (rootBuild != null && Regex("""com\.android\.application["')]\s*version\s*["']9\.""").containsMatchIn(rootBuild)) {
-            return "9.3.1"
+            return "9.7.0"
         }
         return "8.10.2"
     }

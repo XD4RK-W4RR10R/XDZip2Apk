@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -33,6 +35,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -165,6 +168,11 @@ fun HtmlTemplatePickerDialog(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    Text(
+                                        text = "${template.html.lines().size} lines • ${template.html.length / 1024} KB • offline-ready",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
                         }
@@ -199,7 +207,15 @@ private val iconPalettes = listOf(
     IconPalette("Rose", Color(0xFFFB7185), Color(0xFFBE123C)),
     IconPalette("Violet", Color(0xFFC084FC), Color(0xFF7E22CE)),
     IconPalette("Slate", Color(0xFF64748B), Color(0xFF1E293B)),
-    IconPalette("Mint Dark", Color(0xFF134E4A), Color(0xFF042F2E))
+    IconPalette("Mint Dark", Color(0xFF134E4A), Color(0xFF042F2E)),
+    IconPalette("Forge", Color(0xFF00E69A), Color(0xFFFFB020)),
+    IconPalette("Coral", Color(0xFFFF8A65), Color(0xFFD84315)),
+    IconPalette("Lime", Color(0xFFA3E635), Color(0xFF3F6212)),
+    IconPalette("Sky Violet", Color(0xFF38BDF8), Color(0xFF7C3AED)),
+    IconPalette("Gold", Color(0xFFFDE68A), Color(0xFFB45309)),
+    IconPalette("Teal", Color(0xFF2DD4BF), Color(0xFF0F766E)),
+    IconPalette("Magenta", Color(0xFFF472B6), Color(0xFF86198F)),
+    IconPalette("Midnight", Color(0xFF334155), Color(0xFF020617))
 )
 
 @Composable
@@ -215,6 +231,8 @@ fun IconGeneratorDialog(
     var palette by remember { mutableStateOf(iconPalettes[0]) }
     var shape by remember { mutableStateOf(IconShape.ROUNDED) }
     var errorText by remember { mutableStateOf("") }
+    var letterWeight by remember { mutableStateOf(FontWeight.Bold) }
+    var letterScale by remember { mutableStateOf(1f) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -222,7 +240,7 @@ fun IconGeneratorDialog(
         text = {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
             ) {
                 // Live preview
                 Box(
@@ -252,8 +270,8 @@ fun IconGeneratorDialog(
                     Text(
                         text = symbol.ifBlank { "?" },
                         color = Color.White,
-                        fontSize = 52.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = (52 * letterScale).sp,
+                        fontWeight = letterWeight,
                         textAlign = TextAlign.Center
                     )
                 }
@@ -321,6 +339,34 @@ fun IconGeneratorDialog(
                     }
                 }
 
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        "Normal" to FontWeight.Normal,
+                        "Bold" to FontWeight.Bold,
+                        "Extra" to FontWeight.ExtraBold
+                    ).forEach { (label, weight) ->
+                        FilterChip(
+                            selected = letterWeight == weight,
+                            onClick = { letterWeight = weight },
+                            label = { Text(label) },
+                            modifier = Modifier.testTag("icon_letter_weight_$label")
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Letter size ${(letterScale * 100).toInt()}%",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Slider(
+                    value = letterScale,
+                    onValueChange = { letterScale = it },
+                    valueRange = 0.6f..1.25f,
+                    modifier = Modifier.fillMaxWidth().testTag("icon_letter_size_slider")
+                )
+
                 if (errorText.isNotBlank()) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
@@ -339,7 +385,9 @@ fun IconGeneratorDialog(
                             context = context,
                             symbol = symbol.trim().ifBlank { "A" },
                             palette = palette,
-                            shape = shape
+                            shape = shape,
+                            letterWeight = letterWeight,
+                            letterScale = letterScale
                         )
                     }.getOrElse { error ->
                         errorText = "Could not generate icon: ${error.message ?: "unknown error"}"
@@ -362,7 +410,9 @@ private fun renderIconPng(
     context: android.content.Context,
     symbol: String,
     palette: IconPalette,
-    shape: IconShape
+    shape: IconShape,
+    letterWeight: FontWeight = FontWeight.Bold,
+    letterScale: Float = 1f
 ): Uri {
     val sizePx = 512
     val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
@@ -410,9 +460,19 @@ private fun renderIconPng(
     // Centered bold symbol, shrunk to fit.
     val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.WHITE
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        typeface = Typeface.create(
+            Typeface.DEFAULT,
+            when (letterWeight) {
+                FontWeight.Normal -> Typeface.NORMAL
+                FontWeight.ExtraBold -> Typeface.BOLD
+                else -> Typeface.BOLD
+            }
+        )
+        if (letterWeight == FontWeight.ExtraBold) {
+            isFakeBoldText = true
+        }
         textAlign = Paint.Align.CENTER
-        textSize = sizePx * 0.46f
+        textSize = sizePx * 0.46f * letterScale
     }
     val maxTextWidth = sizePx * 0.68f
     val measured = textPaint.measureText(symbol)

@@ -54,3 +54,10 @@ val ForgeEmeraldLight = Color(0xFF047857)
 val ForgeEmeraldLightContainer = Color(0xFFCFF5E2)
 val ForgeIndigoLight = Color(0xFF4F46E5)
 val ForgeIndigoLightContainer = Color(0xFFE0E7FF)
+
+// Premium forge accents: electric mint glow, violet heat, zipper steel.
+val ForgeMintGlow = Color(0xFF5CFFC0)
+val ForgeVioletHeat = Color(0xFF8B5CFF)
+val ForgeZipperSteel = Color(0xFF9FB4CC)
+val ForgeGlowEmerald = Color(0x6600E69A)
+val ForgeGlowAmber = Color(0x55FFB020)

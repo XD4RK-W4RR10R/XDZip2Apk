@@ -136,6 +136,8 @@ fun ApkToolsDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var inspection by remember { mutableStateOf<ApkInspection?>(null) }
+    var compareInspection by remember { mutableStateOf<ApkInspection?>(null) }
+    var isComparing by remember { mutableStateOf(false) }
     var pickedUri by remember { mutableStateOf<Uri?>(null) }
     var pickedIconUri by remember { mutableStateOf<Uri?>(null) }
     var isLoading by remember { mutableStateOf(false) }
@@ -178,6 +180,7 @@ fun ApkToolsDialog(onDismiss: () -> Unit) {
             pickedUri = uri
             isLoading = true
             inspection = null
+            compareInspection = null
             statusMessage = null
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
@@ -186,6 +189,20 @@ fun ApkToolsDialog(onDismiss: () -> Unit) {
                 inspection = result
                 renameLabel = result.appLabel ?: ""
                 isLoading = false
+            }
+        }
+    }
+
+    val comparePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            isComparing = true
+            scope.launch {
+                compareInspection = withContext(Dispatchers.IO) {
+                    inspectApkOrAab(context, uri)
+                }
+                isComparing = false
             }
         }
     }
@@ -393,8 +410,75 @@ fun ApkToolsDialog(onDismiss: () -> Unit) {
                             result.zipSummary.forEach { line -> MonoLine("• $line") }
                         }
                         if (result.permissions.isNotEmpty()) {
-                            SectionTitle("Permissions (${result.permissions.size})")
-                            result.permissions.forEach { permission -> MonoLine("• $permission") }
+                            val dangerous = result.permissions.filter { isDangerousPermission(it) }
+                            val normal = result.permissions.filterNot { isDangerousPermission(it) }
+                            SectionTitle(
+                                "Permissions (${result.permissions.size}) — " +
+                                    "${dangerous.size} dangerous, ${normal.size} normal/other"
+                            )
+                            if (dangerous.isNotEmpty()) {
+                                Text(
+                                    text = "Dangerous (runtime) permissions",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                dangerous.forEach { permission -> MonoLine("• $permission") }
+                            }
+                            if (normal.isNotEmpty()) {
+                                Text(
+                                    text = "Normal / other permissions",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = ForgeEmerald,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                normal.forEach { permission -> MonoLine("• $permission") }
+                            }
+                        }
+
+                        SectionTitle("Compare & report")
+                        OutlinedButton(
+                            onClick = { comparePickerLauncher.launch(arrayOf("*/*")) },
+                            enabled = !isWorking && !isComparing,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("apk_tools_compare_pick_button")
+                        ) {
+                            Text(
+                                if (isComparing) "Inspecting second file…"
+                                else "Compare with another APK / AAB"
+                            )
+                        }
+                        compareInspection?.let { other ->
+                            Spacer(modifier = Modifier.height(8.dp))
+                            buildComparisonLines(result, other).forEach { line ->
+                                MonoLine(line)
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                val report = buildInspectionReport(result, compareInspection)
+                                runCatching {
+                                    val intent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(
+                                            Intent.EXTRA_SUBJECT,
+                                            "${result.fileName} inspection report"
+                                        )
+                                        putExtra(Intent.EXTRA_TEXT, report)
+                                    }
+                                    context.startActivity(
+                                        Intent.createChooser(intent, "Share inspection report")
+                                    )
+                                }
+                            },
+                            enabled = !isWorking,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("apk_tools_share_report_button")
+                        ) {
+                            Text("Share inspection report (text)")
                         }
                         result.errorMessage?.let { message ->
                             Spacer(modifier = Modifier.height(8.dp))
@@ -758,6 +842,118 @@ private fun InspectionRow(label: String, value: String, mono: Boolean = false) {
 }
 
 /** Blocking file inspection — call from a background dispatcher. */
+
+/** Android runtime ("dangerous") permissions, by short name. */
+private val DANGEROUS_PERMISSION_NAMES = setOf(
+    "READ_CALENDAR", "WRITE_CALENDAR", "CAMERA",
+    "READ_CONTACTS", "WRITE_CONTACTS", "GET_ACCOUNTS",
+    "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "ACCESS_BACKGROUND_LOCATION",
+    "RECORD_AUDIO", "READ_PHONE_STATE", "CALL_PHONE", "READ_CALL_LOG",
+    "WRITE_CALL_LOG", "ADD_VOICEMAIL", "USE_SIP", "PROCESS_OUTGOING_CALLS",
+    "ANSWER_PHONE_CALLS", "READ_PHONE_NUMBERS", "ACCEPT_HANDOVER",
+    "BODY_SENSORS", "BODY_SENSORS_BACKGROUND", "SEND_SMS", "RECEIVE_SMS",
+    "READ_SMS", "RECEIVE_WAP_PUSH", "RECEIVE_MMS", "READ_EXTERNAL_STORAGE",
+    "WRITE_EXTERNAL_STORAGE", "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO",
+    "READ_MEDIA_AUDIO", "READ_MEDIA_VISUAL_USER_SELECTED",
+    "ACCESS_MEDIA_LOCATION", "POST_NOTIFICATIONS", "NEARBY_WIFI_DEVICES",
+    "BLUETOOTH_SCAN", "BLUETOOTH_CONNECT", "BLUETOOTH_ADVERTISE",
+    "UWB_RANGING", "ACTIVITY_RECOGNITION"
+)
+
+private fun isDangerousPermission(permission: String): Boolean =
+    permission.substringAfterLast('.').uppercase(Locale.US) in DANGEROUS_PERMISSION_NAMES
+
+/** Human-readable diff between two inspections (first vs second file). */
+private fun buildComparisonLines(
+    first: ApkInspection,
+    second: ApkInspection
+): List<String> {
+    fun row(label: String, a: String?, b: String?): String =
+        "$label: ${a ?: "—"}  →  ${b ?: "—"}" +
+            if (a == b) "  (same)" else "  (changed)"
+    val lines = mutableListOf<String>()
+    lines += "Comparing ${first.fileName} → ${second.fileName}"
+    lines += row("Package", first.packageName, second.packageName)
+    lines += row("App label", first.appLabel, second.appLabel)
+    lines += row(
+        "Version",
+        listOfNotNull(first.versionName, first.versionCode?.let { "($it)" })
+            .joinToString(" ").ifBlank { null },
+        listOfNotNull(second.versionName, second.versionCode?.let { "($it)" })
+            .joinToString(" ").ifBlank { null }
+    )
+    val sizeDelta = second.fileSizeBytes - first.fileSizeBytes
+    lines += "Size: ${formatFileSize(first.fileSizeBytes)} → " +
+        "${formatFileSize(second.fileSizeBytes)} (" +
+        (if (sizeDelta >= 0) "+" else "-") +
+        "${formatFileSize(kotlin.math.abs(sizeDelta))})"
+    lines += row("Min SDK", first.minSdk?.toString(), second.minSdk?.toString())
+    lines += row("Target SDK", first.targetSdk?.toString(), second.targetSdk?.toString())
+    lines += if (first.signerSha256 != null && first.signerSha256 == second.signerSha256) {
+        "Signer: same certificate (updates can install over each other)"
+    } else {
+        "Signer: DIFFERENT certificate (will not update over the other)"
+    }
+    val added = second.permissions.toSet() - first.permissions.toSet()
+    val removed = first.permissions.toSet() - second.permissions.toSet()
+    lines += "Permissions: ${first.permissions.size} → ${second.permissions.size}"
+    added.sorted().forEach { lines += "  + $it" }
+    removed.sorted().forEach { lines += "  - $it" }
+    if (added.isEmpty() && removed.isEmpty()) lines += "  (permission set unchanged)"
+    return lines
+}
+
+/** Plain-text inspection report for sharing. */
+private fun buildInspectionReport(
+    result: ApkInspection,
+    compare: ApkInspection?
+): String = buildString {
+    appendLine("APK / AAB inspection report")
+    appendLine("File: ${result.fileName} (${result.fileType})")
+    if (result.fileSizeBytes > 0L) appendLine("Size: ${formatFileSize(result.fileSizeBytes)}")
+    result.appLabel?.let { appendLine("App label: $it") }
+    result.packageName?.let { appendLine("Package: $it") }
+    result.versionName?.let { appendLine("Version name: $it") }
+    result.versionCode?.let { appendLine("Version code: $it") }
+    result.minSdk?.let { appendLine("Min SDK: $it") }
+    result.targetSdk?.let { appendLine("Target SDK: $it") }
+    result.signerSha256?.let { appendLine("Signer SHA-256: $it") }
+    if (result.sizeBreakdown.isNotEmpty()) {
+        appendLine()
+        appendLine("Size breakdown (compressed):")
+        result.sizeBreakdown.forEach { appendLine("  $it") }
+    }
+    if (result.largestEntries.isNotEmpty()) {
+        appendLine()
+        appendLine("Largest entries:")
+        result.largestEntries.forEach { appendLine("  $it") }
+    }
+    if (result.zipSummary.isNotEmpty()) {
+        appendLine()
+        appendLine("Bundle contents:")
+        result.zipSummary.forEach { appendLine("  $it") }
+    }
+    if (result.permissions.isNotEmpty()) {
+        val dangerous = result.permissions.filter { isDangerousPermission(it) }
+        val normal = result.permissions.filterNot { isDangerousPermission(it) }
+        appendLine()
+        appendLine(
+            "Permissions (${result.permissions.size}): " +
+                "${dangerous.size} dangerous, ${normal.size} normal/other"
+        )
+        dangerous.forEach { appendLine("  [dangerous] $it") }
+        normal.forEach { appendLine("  [normal] $it") }
+    }
+    result.errorMessage?.let {
+        appendLine()
+        appendLine("Error: $it")
+    }
+    if (compare != null) {
+        appendLine()
+        buildComparisonLines(result, compare).forEach { appendLine(it) }
+    }
+}.trim()
+
 fun inspectApkOrAab(context: Context, uri: Uri): ApkInspection {
     val (displayName, displaySize) = queryDisplayNameAndSize(context, uri)
     val fileName = displayName.ifBlank { uri.lastPathSegment ?: "picked-file" }

@@ -6,7 +6,7 @@ import java.util.zip.ZipOutputStream
 
 /**
  * Generates a self-hosted Linux Docker + Node.js Express server kit with OpenJDK 21,
- * Android SDK 36.1, Build-Tools 36.0.0, Gradle 9.3.1, and automatic release signing
+ * Android SDK 36.1, Build-Tools 36.0.0, Gradle 9.7.0, and automatic release signing
  * matching XD AI Studio's REST API (/health, /api/build, /api/convert-aab, /api/builds/:id).
  */
 object RemoteBuildServerKit {
@@ -35,7 +35,7 @@ object RemoteBuildServerKit {
         ENV DEBIAN_FRONTEND=noninteractive
         ENV ANDROID_SDK_ROOT=/opt/android-sdk
         ENV ANDROID_HOME=/opt/android-sdk
-        ENV GRADLE_HOME=/opt/gradle/gradle-9.3.1
+        ENV GRADLE_HOME=/opt/gradle/gradle-9.7.0
         ENV JAVA_TOOL_OPTIONS="-Djava.awt.headless=true"
         ENV BUNDLETOOL_JAR=/opt/bundletool.jar
         ENV PATH="${'$'}{GRADLE_HOME}/bin:${'$'}{ANDROID_SDK_ROOT}/cmdline-tools/latest/bin:${'$'}{ANDROID_SDK_ROOT}/platform-tools:${'$'}{PATH}"
@@ -46,9 +46,9 @@ object RemoteBuildServerKit {
             apt-get install -y --no-install-recommends nodejs && \
             rm -rf /var/lib/apt/lists/*
 
-        # Install Gradle 9.3.1
+        # Install Gradle 9.7.0
         RUN mkdir -p /opt/gradle && \
-            curl -fsSL https://services.gradle.org/distributions/gradle-9.3.1-bin.zip -o /tmp/gradle.zip && \
+            curl -fsSL https://services.gradle.org/distributions/gradle-9.7.0-bin.zip -o /tmp/gradle.zip && \
             unzip -q /tmp/gradle.zip -d /opt/gradle && \
             rm -f /tmp/gradle.zip
 
