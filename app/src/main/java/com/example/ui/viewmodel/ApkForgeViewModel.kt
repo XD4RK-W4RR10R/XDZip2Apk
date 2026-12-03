@@ -139,7 +139,7 @@ class ApkForgeViewModel(application: Application) : AndroidViewModel(application
     private val _autoPollBuilds = MutableStateFlow(false)
     val autoPollBuilds: StateFlow<Boolean> = _autoPollBuilds.asStateFlow()
 
-    private val _uiMessages = MutableSharedFlow<String>()
+    private val _uiMessages = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val uiMessages: SharedFlow<String> = _uiMessages.asSharedFlow()
 
     private var pollingJob: Job? = null

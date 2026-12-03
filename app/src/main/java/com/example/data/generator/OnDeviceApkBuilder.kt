@@ -1019,7 +1019,12 @@ object OnDeviceApkBuilder {
                 val resolver = context.contentResolver
                 val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                 if (uri != null) {
-                    resolver.openOutputStream(uri)?.use { it.write(apkBytes) }
+                    val out = resolver.openOutputStream(uri)
+                    if (out == null) {
+                        runCatching { resolver.delete(uri, null, null) }
+                        error("Could not open Downloads output stream")
+                    }
+                    out.use { it.write(apkBytes) }
                     "Downloads/XD-AI-Studio/$fileName"
                 } else {
                     saveFallbackFile(context, fileName, apkBytes)

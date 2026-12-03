@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/logo.png" alt="XD AI Studio logo" width="180">
+<img src="docs/logo.png" alt="XD AI Studio logo" width="120">
 
 # XD AI Studio
 

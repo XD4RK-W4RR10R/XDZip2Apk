@@ -743,6 +743,7 @@ fun WebPreviewDialog(
                                         fileUploadCallback?.onReceiveValue(null)
                                         fileUploadCallback = filePathCallback
                                         val intent = fileChooserParams?.createIntent() ?: run {
+                                            fileUploadCallback?.onReceiveValue(null)
                                             fileUploadCallback = null
                                             return false
                                         }
@@ -854,6 +855,13 @@ fun WebPreviewDialog(
                                     }
                                 }
                             }
+                        },
+                        onRelease = { view ->
+                            view.stopLoading()
+                            view.webChromeClient = null
+                            view.webViewClient = WebViewClient()
+                            view.destroy()
+                            if (webViewRef === view) webViewRef = null
                         }
                     )
                 }

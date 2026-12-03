@@ -1603,10 +1603,13 @@ private suspend fun convertAabViaGitHubActions(
     if (refCode !in 200..299) error("Could not read branch '$branch' of $owner/$repo.")
     val headSha = refJson.optJSONObject("object")?.optString("sha").orEmpty()
     require(headSha.isNotBlank()) { "Could not resolve HEAD of $owner/$repo." }
-    val (_, headCommitJson) = githubToolsJson(
+    val (headCode, headCommitJson) = githubToolsJson(
         token, "GET", "$api/repos/$owner/$repo/git/commits/$headSha"
     )
     val baseTreeSha = headCommitJson.optJSONObject("tree")?.optString("sha").orEmpty()
+    require(headCode in 200..299 && baseTreeSha.isNotBlank()) {
+        "Could not read the current commit tree of $owner/$repo; aborting so no files are lost."
+    }
 
     fun createBlob(bytes: ByteArray): String {
         val body = JSONObject()
@@ -1640,7 +1643,7 @@ private suspend fun convertAabViaGitHubActions(
                         .put("mode", "100644").put("type", "blob").put("sha", workflowBlob)
                 )
         )
-    if (baseTreeSha.isNotBlank()) treeBody.put("base_tree", baseTreeSha)
+    treeBody.put("base_tree", baseTreeSha)
     val (treeCode, treeJson) = githubToolsJson(
         token, "POST", "$api/repos/$owner/$repo/git/trees", treeBody
     )

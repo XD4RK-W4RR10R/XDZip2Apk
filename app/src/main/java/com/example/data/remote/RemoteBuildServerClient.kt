@@ -127,7 +127,7 @@ object RemoteBuildServerClient {
                                 delay(3_000)
                                 onStatus("Compiling native APK on Linux server... (${attempts * 3}s)")
                                 val pollReq = Request.Builder().url(resolvedStatusUrl).get()
-                                applyAuthHeader(pollReq, apiKey)
+                                applyAuthHeaderIfSameHost(pollReq, apiKey, base, resolvedStatusUrl)
                                 httpClient.newCall(pollReq.build()).execute().use { pollResp ->
                                     val pollBody = pollResp.body?.string().orEmpty()
                                     val pollJson = runCatching { JSONObject(pollBody) }.getOrNull()
@@ -148,7 +148,7 @@ object RemoteBuildServerClient {
                                 }
                                 // Break loop once status turned success
                                 val verifyReq = Request.Builder().url(resolvedStatusUrl).get()
-                                applyAuthHeader(verifyReq, apiKey)
+                                applyAuthHeaderIfSameHost(verifyReq, apiKey, base, resolvedStatusUrl)
                                 val done = httpClient.newCall(verifyReq.build()).execute().use { r ->
                                     val obj = runCatching { JSONObject(r.body?.string().orEmpty()) }.getOrNull()
                                     val st = obj?.optString("status").orEmpty().lowercase()
@@ -166,7 +166,7 @@ object RemoteBuildServerClient {
                         onStatus("Downloading signed APK from build server...")
                         val downloadUrl = resolveEndpointUrl(base, apkUrl)
                         val dlReq = Request.Builder().url(downloadUrl).get()
-                        applyAuthHeader(dlReq, apiKey)
+                        applyAuthHeaderIfSameHost(dlReq, apiKey, base, downloadUrl)
                         httpClient.newCall(dlReq.build()).execute().use { dlResp ->
                             if (!dlResp.isSuccessful) error("APK download HTTP ${dlResp.code}")
                             dlResp.body?.bytes() ?: error("Empty APK download")

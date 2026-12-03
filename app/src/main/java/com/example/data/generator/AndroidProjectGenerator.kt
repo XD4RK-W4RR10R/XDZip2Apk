@@ -693,7 +693,6 @@ object AndroidProjectGenerator {
 
             on:
               push:
-                branches: [ "main", "master" ]
               workflow_dispatch:
 
             permissions:
