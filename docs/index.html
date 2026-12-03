@@ -89,6 +89,11 @@ h1 .grad{background:var(--grad);-webkit-background-clip:text;background-clip:tex
 .stat{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:22px 16px;text-align:center}
 .stat b{display:block;font-size:1.55rem;font-weight:950;background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
 .stat span{color:var(--muted);font-size:.88rem;font-weight:650}
+.dl-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;padding:2px 0 12px}
+.dl-stat{background:linear-gradient(160deg,rgba(0,230,154,.09),rgba(139,92,246,.09)),var(--card);border:1px solid rgba(255,176,32,.32);border-radius:var(--radius);padding:22px 16px;text-align:center}
+.dl-stat b{display:block;font-size:1.55rem;font-weight:950;background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.dl-stat span{color:var(--muted);font-size:.88rem;font-weight:650}
+.dl-stat small{display:block;margin-top:4px;color:var(--amber);font-size:.8rem;font-weight:800;letter-spacing:.04em}
 
 /* sections */
 section{padding:66px 0 10px}
@@ -146,7 +151,7 @@ footer .author{color:var(--text);font-weight:750}footer a{text-decoration:none}f
 .grid,.providers{grid-template-columns:repeat(2,1fr)}.stats{grid-template-columns:repeat(2,1fr)}.hero-logo{left:8%}}
 @media(max-width:620px){.grid,.providers,.timeline{grid-template-columns:1fr}.timeline::before{display:none}
 .nav-links>a{display:none}.brand-sub{display:none}.btn{width:100%}.hero-logo{width:88px;height:88px;top:-24px;left:0}
-section{padding-top:52px}.stats{gap:11px}.stat{padding:17px 10px}}
+section{padding-top:52px}.stats{gap:11px}.stat{padding:17px 10px}.dl-stats{grid-template-columns:1fr;gap:11px}.dl-stat{padding:17px 10px}}
 </style>
 </head>
 <body>
@@ -213,6 +218,12 @@ section{padding-top:52px}.stats{gap:11px}.stat{padding:17px 10px}}
   <div class="stat"><b>12+</b><span data-en="Built-in tools" data-bn="ভেতরে তৈরি টুল">Built-in tools</span></div>
   <div class="stat"><b>APK+AAB</b><span data-en="Signed output" data-bn="সাইন করা আউটপুট">Signed output</span></div>
   <div class="stat"><b>EN | বাংলা</b><span data-en="App &amp; website language" data-bn="অ্যাপ ও ওয়েবসাইটের ভাষা">App &amp; website language</span></div>
+</div>
+
+<div class="dl-stats reveal" id="downloadStats" aria-live="polite">
+  <div class="dl-stat"><b id="dlTotal">&mdash;</b><span data-en="Total downloads" data-bn="মোট ডাউনলোড">Total downloads</span></div>
+  <div class="dl-stat"><b id="dlLatest">&mdash;</b><span data-en="Latest release downloads" data-bn="সর্বশেষ রিলিজের ডাউনলোড">Latest release downloads</span><small id="dlLatestTag"></small></div>
+  <div class="dl-stat"><b id="dlReleases">&mdash;</b><span data-en="Releases published" data-bn="প্রকাশিত রিলিজ">Releases published</span></div>
 </div>
 
 <section id="features"><div class="sec-head reveal">
@@ -329,6 +340,53 @@ section{padding-top:52px}.stats{gap:11px}.stat{padding:17px 10px}}
   },{threshold:.12}):null;
   document.querySelectorAll(".reveal").forEach(function(el){
     if(io)io.observe(el);else el.classList.add("visible");});
+
+  /* Live download stats from the public GitHub Releases API (no auth).
+     Any failure (offline, rate limit) leaves the placeholders untouched. */
+  function fmtCount(n){
+    n=Number(n)||0;
+    if(n>=1000000)return (Math.round(n/100000)/10).toString().replace(/\.0$/,"")+"M";
+    if(n>=10000)return (Math.round(n/100)/10).toString().replace(/\.0$/,"")+"k";
+    return n.toLocaleString("en-US");
+  }
+  function renderDlStats(d){
+    if(!d)return;
+    var t=document.getElementById("dlTotal"),
+        l=document.getElementById("dlLatest"),
+        g=document.getElementById("dlLatestTag"),
+        r=document.getElementById("dlReleases");
+    if(t)t.textContent=fmtCount(d.total);
+    if(l)l.textContent=fmtCount(d.latestDownloads);
+    if(g)g.textContent=d.latestTag||"";
+    if(r)r.textContent=fmtCount(d.releaseCount);
+  }
+  var DL_CACHE="xd-dl-stats-v1",dlCached=null;
+  try{dlCached=JSON.parse(sessionStorage.getItem(DL_CACHE)||"null");}catch(e){}
+  if(dlCached&&typeof dlCached.total==="number"){
+    renderDlStats(dlCached);
+  }else if(window.fetch){
+    fetch("https://api.github.com/repos/XD4RK-W4RR10R/GAISZip2Apk/releases?per_page=100",
+          {headers:{"Accept":"application/vnd.github+json"}})
+      .then(function(res){if(!res.ok)throw new Error("HTTP "+res.status);return res.json();})
+      .then(function(releases){
+        if(!Array.isArray(releases))return;
+        var published=releases.filter(function(r){return r&&!r.draft;});
+        function assetDownloads(rel){
+          return ((rel&&rel.assets)||[]).reduce(function(sum,a){
+            return sum+(Number(a&&a.download_count)||0);},0);
+        }
+        var latest=published[0]||null;
+        var data={
+          total:published.reduce(function(sum,r){return sum+assetDownloads(r);},0),
+          latestTag:latest?(latest.tag_name||""):"",
+          latestDownloads:assetDownloads(latest),
+          releaseCount:published.length
+        };
+        renderDlStats(data);
+        try{sessionStorage.setItem(DL_CACHE,JSON.stringify(data));}catch(e){}
+      })
+      .catch(function(){/* keep placeholders; page works without stats */});
+  }
 })();
 </script>
 </body>
