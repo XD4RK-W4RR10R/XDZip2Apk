@@ -26,15 +26,29 @@
 <script type="application/ld+json">
 {"@context":"https://schema.org","@type":"SoftwareApplication","name":"GAISZip2Apk — Google AI Studio Zip to Apk","alternateName":["GAISZip2Apk","Zip2Apk","Google AI Studio Zip to Apk","Zip to Apk","XD AI Studio"],"operatingSystem":"Android","applicationCategory":"DeveloperApplication","description":"GAISZip2Apk means Google AI Studio Zip to Apk. This Zip2Apk (Zip to Apk) app converts Google AI Studio ZIP, HTML and website URLs into signed native Android APK and AAB.","url":"https://xd4rk-w4rr10r.github.io/GAISZip2Apk/","image":"https://xd4rk-w4rr10r.github.io/GAISZip2Apk/logo.png","downloadUrl":"https://github.com/XD4RK-W4RR10R/GAISZip2Apk/releases/latest","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"XD Jibon Mahmud","alternateName":"XD4RK-W4RR10R","url":"https://github.com/XD4RK-W4RR10R"}}
 </script>
+<script>try{var t=localStorage.getItem("xd-theme");document.documentElement.dataset.theme=(t==="light"?"light":"dark");}catch(e){document.documentElement.dataset.theme="dark";}</script>
 <link rel="icon" type="image/png" href="logo.png">
 <link rel="apple-touch-icon" href="logo.png">
 <style>
 :root{
+  color-scheme:dark;
   --ink:#050a16;--ink2:#0b1730;--ink3:#1d1245;
   --card:rgba(255,255,255,.05);--card2:rgba(255,255,255,.08);--border:rgba(255,255,255,.11);
   --text:#f2f5fd;--muted:#b3bed6;--emerald:#00e69a;--amber:#ffb020;--violet:#9d7bff;
   --grad:linear-gradient(115deg,#00e69a 0%,#ffb020 52%,#8b5cf6 100%);
   --radius:20px;--shadow:0 24px 60px rgba(0,0,0,.45);
+  --navbg:rgba(5,10,22,.72);--dots:rgba(255,255,255,.12);
+  --phone1:#101d3a;--phone2:#0a1226;--notch:#050a16;--bar-track:rgba(255,255,255,.1);
+}
+html[data-theme="light"]{
+  color-scheme:light;
+  --ink:#f5f8fd;--ink2:#edf2fa;--ink3:#e8e2fb;
+  --card:rgba(255,255,255,.82);--card2:#ffffff;--border:rgba(18,38,76,.15);
+  --text:#12203a;--muted:#4b5c7c;--emerald:#00795a;--amber:#a96f00;--violet:#6d3df0;
+  --grad:linear-gradient(115deg,#009e73 0%,#d98a00 52%,#7c4dff 100%);
+  --shadow:0 24px 50px rgba(35,55,95,.16);
+  --navbg:rgba(245,248,253,.82);--dots:rgba(18,38,76,.10);
+  --phone1:#ffffff;--phone2:#eef3fb;--notch:#d8e1f0;--bar-track:rgba(18,38,76,.12);
 }
 *{box-sizing:border-box;margin:0;padding:0}
 html{scroll-behavior:smooth;scroll-padding-top:92px}
@@ -45,7 +59,7 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Bengali","
   linear-gradient(165deg,var(--ink),var(--ink2) 55%,var(--ink3) 135%);
   background-attachment:fixed;color:var(--text);line-height:1.65;min-height:100vh;overflow-x:hidden}
 body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
-  background-image:radial-gradient(rgba(255,255,255,.12) 1px,transparent 1.4px);background-size:26px 26px;
+  background-image:radial-gradient(var(--dots) 1px,transparent 1.4px);background-size:26px 26px;
   -webkit-mask-image:linear-gradient(to bottom,rgba(0,0,0,.8),transparent 72%);mask-image:linear-gradient(to bottom,rgba(0,0,0,.8),transparent 72%)}
 .wrap{position:relative;z-index:1;max-width:1140px;margin:0 auto;padding:0 20px}
 a{color:var(--emerald)}
@@ -53,7 +67,7 @@ a{color:var(--emerald)}
 
 /* nav */
 .nav-shell{position:sticky;top:0;z-index:50;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
-  background:rgba(5,10,22,.72);border-bottom:1px solid var(--border)}
+  background:var(--navbg);border-bottom:1px solid var(--border)}
 nav{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 0}
 .brand{display:flex;align-items:center;gap:12px;text-decoration:none;color:var(--text);min-width:0}
 .brand img{width:48px;height:48px;border-radius:14px;box-shadow:0 10px 28px rgba(0,230,154,.30);flex:0 0 48px}
@@ -65,6 +79,12 @@ nav{display:flex;align-items:center;justify-content:space-between;gap:14px;paddi
 .lang-toggle{display:inline-flex;background:var(--card);border:1px solid var(--border);border-radius:999px;overflow:hidden}
 .lang-toggle button{appearance:none;border:0;background:transparent;color:var(--muted);cursor:pointer;font:inherit;font-size:.88rem;font-weight:800;padding:9px 14px;transition:.18s}
 .lang-toggle button.active{background:var(--grad);color:#08131f}
+.theme-toggle{appearance:none;width:40px;height:40px;flex:0 0 40px;display:grid;place-items:center;background:var(--card);border:1px solid var(--border);border-radius:999px;color:var(--amber);cursor:pointer;transition:.18s}
+.theme-toggle:hover{background:var(--card2)}
+.theme-toggle svg{width:19px;height:19px}
+.theme-toggle .icon-sun{display:none}
+html[data-theme="light"] .theme-toggle .icon-sun{display:block}
+html[data-theme="light"] .theme-toggle .icon-moon{display:none}
 
 /* hero */
 .hero{display:grid;grid-template-columns:1.08fr .92fr;gap:48px;align-items:center;padding:72px 0 56px}
@@ -80,8 +100,8 @@ h1 .grad{background:var(--grad);-webkit-background-clip:text;background-clip:tex
 .btn svg{width:20px;height:20px;flex:0 0 20px}
 .btn-primary{background:var(--grad);color:#08131f;box-shadow:0 14px 38px rgba(255,176,32,.28),0 5px 18px rgba(0,230,154,.24)}
 .btn-primary:hover{transform:translateY(-3px);box-shadow:0 20px 46px rgba(255,176,32,.36)}
-.btn-ghost{background:rgba(255,255,255,.06);color:var(--text);border:1px solid var(--border)}
-.btn-ghost:hover{transform:translateY(-3px);background:rgba(255,255,255,.11)}
+.btn-ghost{background:var(--card);color:var(--text);border:1px solid var(--border)}
+.btn-ghost:hover{transform:translateY(-3px);background:var(--card2)}
 .hero-note{margin-top:18px;font-size:.9rem;color:var(--muted)}
 .pills{display:flex;gap:9px;flex-wrap:wrap;margin-top:26px}
 .pill{font-size:.82rem;font-weight:700;color:var(--muted);padding:7px 14px;border-radius:999px;background:var(--card);border:1px solid var(--border)}
@@ -91,30 +111,30 @@ h1 .grad{background:var(--grad);-webkit-background-clip:text;background-clip:tex
   box-shadow:0 24px 54px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.14),0 0 64px rgba(0,230,154,.35);
   animation:float 5s ease-in-out infinite}
 @keyframes float{50%{transform:translateY(-12px) rotate(-2deg)}}
-.phone{width:min(320px,86vw);background:linear-gradient(170deg,#101d3a,#0a1226);border:1px solid rgba(255,255,255,.16);
+.phone{width:min(320px,86vw);background:linear-gradient(170deg,var(--phone1),var(--phone2));border:1px solid var(--border);color:var(--text);
   border-radius:40px;padding:16px 16px 20px;box-shadow:var(--shadow),inset 0 1px 0 rgba(255,255,255,.14);position:relative}
-.phone::before{content:"";display:block;width:92px;height:22px;background:#050a16;border-radius:999px;margin:0 auto 16px}
+.phone::before{content:"";display:block;width:92px;height:22px;background:var(--notch);border-radius:999px;margin:0 auto 16px}
 .phone-head{display:flex;align-items:center;gap:11px;margin-bottom:16px}
 .phone-head img{width:44px;height:44px;border-radius:13px}
 .phone-head b{display:block;line-height:1.2}.phone-head span{font-size:.74rem;color:var(--muted)}
 .mock-card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:14px;margin-bottom:11px}
 .mock-card small{display:block;color:var(--muted);font-size:.72rem;letter-spacing:.12em;font-weight:700;text-transform:uppercase}
 .mock-card b{font-size:.98rem}
-.bar{height:9px;border-radius:99px;background:rgba(255,255,255,.1);overflow:hidden;margin-top:10px}
+.bar{height:9px;border-radius:99px;background:var(--bar-track);overflow:hidden;margin-top:10px}
 .bar i{display:block;height:100%;width:92%;border-radius:99px;background:var(--grad)}
 .mock-row{display:flex;gap:9px}.mock-row .mock-card{flex:1;text-align:center}
 .mock-btn{background:var(--grad);color:#08131f;text-align:center;font-weight:900;border-radius:15px;padding:14px;margin-top:4px}
 .mock-nav{display:flex;justify-content:space-around;color:var(--muted);font-size:.72rem;font-weight:700;padding-top:14px}
 .mock-nav b{color:var(--emerald)}
-.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;padding:8px 0 12px}
-.stat{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:22px 16px;text-align:center}
-.stat b{display:block;font-size:1.55rem;font-weight:950;background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
-.stat span{color:var(--muted);font-size:.88rem;font-weight:650}
-.dl-stats{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;padding:2px 0 12px}
-.dl-stat{background:linear-gradient(160deg,rgba(0,230,154,.09),rgba(139,92,246,.09)),var(--card);border:1px solid rgba(255,176,32,.32);border-radius:var(--radius);padding:22px 16px;text-align:center}
-.dl-stat b{display:block;font-size:1.55rem;font-weight:950;background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
-.dl-stat span{color:var(--muted);font-size:.88rem;font-weight:650}
-.dl-stat small{display:block;margin-top:4px;color:var(--amber);font-size:.8rem;font-weight:800;letter-spacing:.04em}
+.stats-group{display:grid;grid-template-columns:repeat(3,1fr);max-width:920px;margin-inline:auto;padding:6px;
+  background:linear-gradient(160deg,rgba(0,230,154,.08),rgba(139,92,246,.08)),var(--card);
+  border:1px solid var(--border);border-radius:18px}
+.stat{padding:12px 8px;text-align:center;line-height:1.3;border-left:1px solid var(--border)}
+.stat:nth-child(3n+1){border-left:0}
+.stat:nth-child(n+4){border-top:1px solid var(--border)}
+.stat b{display:block;font-size:1.22rem;font-weight:950;background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.stat span{color:var(--muted);font-size:.76rem;font-weight:650}
+.stat small{display:block;margin-top:2px;color:var(--amber);font-size:.72rem;font-weight:800;letter-spacing:.04em}
 
 /* sections */
 section{padding:66px 0 10px}
@@ -125,13 +145,15 @@ h2{font-size:clamp(1.75rem,4.6vw,2.5rem);font-weight:900;letter-spacing:-.015em;
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:17px}
 .card{position:relative;background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:28px 25px;transition:transform .2s,background .2s,border-color .2s;overflow:hidden}
 .card::before{content:"";position:absolute;inset:0 0 auto;height:3px;background:var(--grad)}
-.card:hover{transform:translateY(-5px);background:var(--card2);border-color:rgba(255,255,255,.22)}
+.card:hover{transform:translateY(-5px);background:var(--card2)}
 .card-icon{width:50px;height:50px;border-radius:15px;display:grid;place-items:center;background:rgba(0,230,154,.11);border:1px solid rgba(0,230,154,.3);margin-bottom:17px}
 .card-icon svg{width:25px;height:25px;stroke:var(--emerald)}
 .card:nth-child(3n+2) .card-icon{background:rgba(255,176,32,.11);border-color:rgba(255,176,32,.32)}
 .card:nth-child(3n+2) .card-icon svg{stroke:var(--amber)}
 .card:nth-child(3n) .card-icon{background:rgba(139,92,246,.13);border-color:rgba(139,92,246,.36)}
 .card:nth-child(3n) .card-icon svg{stroke:#bda2ff}
+html[data-theme="light"] .card:nth-child(3n) .card-icon svg{stroke:#6d3df0}
+html[data-theme="light"] .provider:nth-child(3) .free{background:#c9b3ff}
 .card h3{font-size:1.08rem;font-weight:850;margin-bottom:8px}
 .card p{color:var(--muted);font-size:.94rem}
 
@@ -158,7 +180,7 @@ h2{font-size:clamp(1.75rem,4.6vw,2.5rem);font-weight:900;letter-spacing:-.015em;
 .faq-a{max-height:0;overflow:hidden;transition:max-height .32s ease}
 .faq-a p{padding:0 22px 20px;color:var(--muted)}
 .band{margin:72px 0 8px;text-align:center;padding:54px 28px;border-radius:28px;border:1px solid var(--border);
-  background:radial-gradient(440px 230px at 12% 0%,rgba(0,230,154,.22),transparent 65%),radial-gradient(440px 230px at 88% 100%,rgba(139,92,246,.26),transparent 65%),rgba(255,255,255,.05)}
+  background:radial-gradient(440px 230px at 12% 0%,rgba(0,230,154,.22),transparent 65%),radial-gradient(440px 230px at 88% 100%,rgba(139,92,246,.26),transparent 65%),var(--card)}
 .band img{width:92px;height:92px;border-radius:24px;box-shadow:0 18px 44px rgba(0,0,0,.45),0 0 48px rgba(255,176,32,.28);margin-bottom:20px}
 .band h2{margin:0 0 11px}.band p{color:var(--muted);max-width:580px;margin:0 auto 28px}
 footer{margin-top:68px;padding:38px 0 46px;border-top:1px solid var(--border);text-align:center;color:var(--muted);font-size:.92rem}
@@ -169,10 +191,15 @@ footer .author{color:var(--text);font-weight:750}footer a{text-decoration:none}f
 .reveal.visible{opacity:1;transform:none}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto}.reveal{opacity:1;transform:none}}
 @media(max-width:900px){.hero{grid-template-columns:1fr;text-align:center;padding-top:52px}.tagline{margin-inline:auto}.cta,.pills{justify-content:center}
-.grid,.providers{grid-template-columns:repeat(2,1fr)}.stats{grid-template-columns:repeat(2,1fr)}.dl-stats{grid-template-columns:repeat(3,1fr)}.hero-logo{left:8%}}
+.grid,.providers{grid-template-columns:repeat(2,1fr)}.stats-group{grid-template-columns:repeat(3,1fr)}.stat:nth-child(3n+1){border-left:0}.stat:nth-child(n+4){border-top:1px solid var(--border)}.hero-logo{left:8%}}
 @media(max-width:620px){.grid,.providers,.timeline{grid-template-columns:1fr}.timeline::before{display:none}
+.wrap{padding:0 14px}nav{gap:8px}.brand{gap:8px}.brand img{width:40px;height:40px;flex-basis:40px;border-radius:11px}
+.brand-name{font-size:.98rem;white-space:nowrap}.nav-links{flex-wrap:nowrap;gap:6px}
 .nav-links>a{display:none}.brand-sub{display:none}.btn{width:100%}.hero-logo{width:88px;height:88px;top:-24px;left:0}
-section{padding-top:52px}.stats{gap:11px}.stat{padding:17px 10px}.dl-stats{grid-template-columns:repeat(2,1fr);gap:11px}.dl-stat{padding:17px 10px}}
+.lang-toggle button{padding:8px 10px;font-size:.82rem}
+.theme-toggle{width:36px;height:36px;flex-basis:36px}
+section{padding-top:52px}
+.stat{padding:9px 4px}.stat b{font-size:1.08rem}.stat span{font-size:.7rem}.stat small{font-size:.68rem}}
 </style>
 </head>
 <body>
@@ -191,6 +218,10 @@ section{padding-top:52px}.stats{gap:11px}.stat{padding:17px 10px}.dl-stats{grid-
       <button type="button" data-lang-btn="en" class="active">EN</button>
       <button type="button" data-lang-btn="bn">বাংলা</button>
     </span>
+    <button type="button" class="theme-toggle" id="themeToggle" aria-label="Dark / light mode" aria-pressed="false" title="Dark / light mode">
+      <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13.5A8.5 8.5 0 1 1 10.5 4a7 7 0 0 0 9.5 9.5Z"/></svg>
+      <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M19.1 4.9l-1.8 1.8M6.7 17.3l-1.8 1.8"/></svg>
+    </button>
   </div>
 </nav>
 </div></div>
@@ -234,19 +265,16 @@ section{padding-top:52px}.stats{gap:11px}.stat{padding:17px 10px}.dl-stats{grid-
   </div>
 </header>
 
-<div class="stats reveal">
+<div class="stats-group reveal" id="downloadStats" aria-live="polite">
   <div class="stat"><b>3</b><span data-en="Free AI providers" data-bn="ফ্রি AI প্রোভাইডার">Free AI providers</span></div>
   <div class="stat"><b>12+</b><span data-en="Built-in tools" data-bn="ভেতরে তৈরি টুল">Built-in tools</span></div>
   <div class="stat"><b>APK+AAB</b><span data-en="Signed output" data-bn="সাইন করা আউটপুট">Signed output</span></div>
   <div class="stat"><b>EN | বাংলা</b><span data-en="App &amp; website language" data-bn="অ্যাপ ও ওয়েবসাইটের ভাষা">App &amp; website language</span></div>
-</div>
-
-<div class="dl-stats reveal" id="downloadStats" aria-live="polite">
-  <div class="dl-stat"><b id="dlTotal">&mdash;</b><span data-en="Total downloads" data-bn="মোট ডাউনলোড">Total downloads</span></div>
-  <div class="dl-stat"><b id="dlLatest">&mdash;</b><span data-en="Latest release downloads" data-bn="সর্বশেষ রিলিজের ডাউনলোড">Latest release downloads</span><small id="dlLatestTag"></small></div>
-  <div class="dl-stat"><b id="dlReleases">&mdash;</b><span data-en="Releases published" data-bn="প্রকাশিত রিলিজ">Releases published</span></div>
-  <div class="dl-stat"><b id="ghStars">&mdash;</b><span data-en="GitHub stars" data-bn="GitHub স্টার">GitHub stars</span></div>
-  <div class="dl-stat"><b id="ghForks">&mdash;</b><span data-en="GitHub forks" data-bn="GitHub ফোর্ক">GitHub forks</span></div>
+  <div class="stat"><b id="dlTotal">&mdash;</b><span data-en="Total downloads" data-bn="মোট ডাউনলোড">Total downloads</span></div>
+  <div class="stat"><b id="dlLatest">&mdash;</b><span data-en="Latest downloads" data-bn="সর্বশেষ ডাউনলোড">Latest downloads</span><small id="dlLatestTag"></small></div>
+  <div class="stat"><b id="dlReleases">&mdash;</b><span data-en="Releases published" data-bn="প্রকাশিত রিলিজ">Releases published</span></div>
+  <div class="stat"><b id="ghStars">&mdash;</b><span data-en="GitHub stars" data-bn="GitHub স্টার">GitHub stars</span></div>
+  <div class="stat"><b id="ghForks">&mdash;</b><span data-en="GitHub forks" data-bn="GitHub ফোর্ক">GitHub forks</span></div>
 </div>
 
 <section id="features"><div class="sec-head reveal">
@@ -336,6 +364,18 @@ section{padding-top:52px}.stats{gap:11px}.stat{padding:17px 10px}.dl-stats{grid-
 </div>
 <script>
 (function(){
+  var themeBtn=document.getElementById("themeToggle");
+  function syncThemeBtn(){
+    if(themeBtn)themeBtn.setAttribute("aria-pressed",
+      document.documentElement.dataset.theme==="light"?"true":"false");
+  }
+  if(themeBtn)themeBtn.addEventListener("click",function(){
+    var next=document.documentElement.dataset.theme==="light"?"dark":"light";
+    document.documentElement.dataset.theme=next;
+    try{localStorage.setItem("xd-theme",next);}catch(e){}
+    syncThemeBtn();
+  });
+  syncThemeBtn();
   var TITLES={en:"XD AI Studio \u2014 ZIP / HTML / URL to Signed Native APK & AAB",
               bn:"XD AI Studio \u2014 ZIP / HTML / URL থেকে সাইন করা নেটিভ APK ও AAB"};
   function setLang(lang){
