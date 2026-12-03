@@ -10,6 +10,10 @@ No PC. No Android Studio. Build on-device instantly, in the cloud with GitHub Ac
 ![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4)
 ![Min SDK](https://img.shields.io/badge/Android-7.0%2B-3DDC84)
 ![License](https://img.shields.io/badge/License-All%20Rights%20Reserved-red)
+![Downloads](https://img.shields.io/github/downloads/XD4RK-W4RR10R/GAISZip2Apk/total?label=Downloads&color=FFB020)
+![Latest Release](https://img.shields.io/github/v/release/XD4RK-W4RR10R/GAISZip2Apk?label=Latest&color=00D084)
+![Stars](https://img.shields.io/github/stars/XD4RK-W4RR10R/GAISZip2Apk?label=Stars&color=8B5CF6)
+![Forks](https://img.shields.io/github/forks/XD4RK-W4RR10R/GAISZip2Apk?label=Forks&color=4285F4)
 
 </div>
 

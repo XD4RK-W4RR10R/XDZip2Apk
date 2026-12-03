@@ -5,6 +5,27 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>XD AI Studio — ZIP / HTML / URL to Signed Native APK &amp; AAB</title>
 <meta name="description" content="XD AI Studio converts AI Studio ZIP, HTML and website URLs into signed native Android APK &amp; AAB — on-device, via GitHub Actions, or your own build server.">
+<meta name="keywords" content="ZIP to APK, AI Studio ZIP to APK, HTML to APK, URL to APK, website to app, APK builder, AAB builder, Android app builder, XD AI Studio, Zip2Apk, signed APK, GitHub Actions APK">
+<meta name="author" content="XD Jibon Mahmud (XD4RK-W4RR10R)">
+<meta name="robots" content="index,follow">
+<meta name="theme-color" content="#050a16">
+<link rel="canonical" href="https://xd4rk-w4rr10r.github.io/GAISZip2Apk/">
+<link rel="alternate" hreflang="en" href="https://xd4rk-w4rr10r.github.io/GAISZip2Apk/">
+<link rel="alternate" hreflang="bn" href="https://xd4rk-w4rr10r.github.io/GAISZip2Apk/">
+<link rel="alternate" hreflang="x-default" href="https://xd4rk-w4rr10r.github.io/GAISZip2Apk/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="XD AI Studio">
+<meta property="og:title" content="XD AI Studio — ZIP / HTML / URL to Signed Native APK &amp; AAB">
+<meta property="og:description" content="Convert AI Studio ZIP, HTML and website URLs into signed native Android APK &amp; AAB — on-device, via GitHub Actions, or your own build server. Free.">
+<meta property="og:url" content="https://xd4rk-w4rr10r.github.io/GAISZip2Apk/">
+<meta property="og:image" content="https://xd4rk-w4rr10r.github.io/GAISZip2Apk/logo.png">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="XD AI Studio — ZIP / HTML / URL to Signed Native APK &amp; AAB">
+<meta name="twitter:description" content="Convert AI Studio ZIP, HTML and website URLs into signed native Android APK &amp; AAB. Free, phone-friendly, AI auto-fix.">
+<meta name="twitter:image" content="https://xd4rk-w4rr10r.github.io/GAISZip2Apk/logo.png">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"XD AI Studio","alternateName":"Zip2Apk","operatingSystem":"Android","applicationCategory":"DeveloperApplication","description":"Convert AI Studio ZIP, HTML and website URLs into signed native Android APK and AAB.","url":"https://xd4rk-w4rr10r.github.io/GAISZip2Apk/","image":"https://xd4rk-w4rr10r.github.io/GAISZip2Apk/logo.png","downloadUrl":"https://github.com/XD4RK-W4RR10R/GAISZip2Apk/releases/latest","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"XD Jibon Mahmud","alternateName":"XD4RK-W4RR10R","url":"https://github.com/XD4RK-W4RR10R"}}
+</script>
 <link rel="icon" type="image/png" href="logo.png">
 <link rel="apple-touch-icon" href="logo.png">
 <style>
@@ -89,7 +110,7 @@ h1 .grad{background:var(--grad);-webkit-background-clip:text;background-clip:tex
 .stat{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:22px 16px;text-align:center}
 .stat b{display:block;font-size:1.55rem;font-weight:950;background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
 .stat span{color:var(--muted);font-size:.88rem;font-weight:650}
-.dl-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;padding:2px 0 12px}
+.dl-stats{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;padding:2px 0 12px}
 .dl-stat{background:linear-gradient(160deg,rgba(0,230,154,.09),rgba(139,92,246,.09)),var(--card);border:1px solid rgba(255,176,32,.32);border-radius:var(--radius);padding:22px 16px;text-align:center}
 .dl-stat b{display:block;font-size:1.55rem;font-weight:950;background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
 .dl-stat span{color:var(--muted);font-size:.88rem;font-weight:650}
@@ -148,10 +169,10 @@ footer .author{color:var(--text);font-weight:750}footer a{text-decoration:none}f
 .reveal.visible{opacity:1;transform:none}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto}.reveal{opacity:1;transform:none}}
 @media(max-width:900px){.hero{grid-template-columns:1fr;text-align:center;padding-top:52px}.tagline{margin-inline:auto}.cta,.pills{justify-content:center}
-.grid,.providers{grid-template-columns:repeat(2,1fr)}.stats{grid-template-columns:repeat(2,1fr)}.hero-logo{left:8%}}
+.grid,.providers{grid-template-columns:repeat(2,1fr)}.stats{grid-template-columns:repeat(2,1fr)}.dl-stats{grid-template-columns:repeat(3,1fr)}.hero-logo{left:8%}}
 @media(max-width:620px){.grid,.providers,.timeline{grid-template-columns:1fr}.timeline::before{display:none}
 .nav-links>a{display:none}.brand-sub{display:none}.btn{width:100%}.hero-logo{width:88px;height:88px;top:-24px;left:0}
-section{padding-top:52px}.stats{gap:11px}.stat{padding:17px 10px}.dl-stats{grid-template-columns:1fr;gap:11px}.dl-stat{padding:17px 10px}}
+section{padding-top:52px}.stats{gap:11px}.stat{padding:17px 10px}.dl-stats{grid-template-columns:repeat(2,1fr);gap:11px}.dl-stat{padding:17px 10px}}
 </style>
 </head>
 <body>
@@ -224,6 +245,8 @@ section{padding-top:52px}.stats{gap:11px}.stat{padding:17px 10px}.dl-stats{grid-
   <div class="dl-stat"><b id="dlTotal">&mdash;</b><span data-en="Total downloads" data-bn="মোট ডাউনলোড">Total downloads</span></div>
   <div class="dl-stat"><b id="dlLatest">&mdash;</b><span data-en="Latest release downloads" data-bn="সর্বশেষ রিলিজের ডাউনলোড">Latest release downloads</span><small id="dlLatestTag"></small></div>
   <div class="dl-stat"><b id="dlReleases">&mdash;</b><span data-en="Releases published" data-bn="প্রকাশিত রিলিজ">Releases published</span></div>
+  <div class="dl-stat"><b id="ghStars">&mdash;</b><span data-en="GitHub stars" data-bn="GitHub স্টার">GitHub stars</span></div>
+  <div class="dl-stat"><b id="ghForks">&mdash;</b><span data-en="GitHub forks" data-bn="GitHub ফোর্ক">GitHub forks</span></div>
 </div>
 
 <section id="features"><div class="sec-head reveal">
@@ -341,7 +364,7 @@ section{padding-top:52px}.stats{gap:11px}.stat{padding:17px 10px}.dl-stats{grid-
   document.querySelectorAll(".reveal").forEach(function(el){
     if(io)io.observe(el);else el.classList.add("visible");});
 
-  /* Live download stats from the public GitHub Releases API (no auth).
+  /* Live download + repo stats from the public GitHub API (no auth).
      Any failure (offline, rate limit) leaves the placeholders untouched. */
   function fmtCount(n){
     n=Number(n)||0;
@@ -354,38 +377,58 @@ section{padding-top:52px}.stats{gap:11px}.stat{padding:17px 10px}.dl-stats{grid-
     var t=document.getElementById("dlTotal"),
         l=document.getElementById("dlLatest"),
         g=document.getElementById("dlLatestTag"),
-        r=document.getElementById("dlReleases");
-    if(t)t.textContent=fmtCount(d.total);
-    if(l)l.textContent=fmtCount(d.latestDownloads);
+        r=document.getElementById("dlReleases"),
+        st=document.getElementById("ghStars"),
+        fk=document.getElementById("ghForks");
+    if(t&&typeof d.total==="number")t.textContent=fmtCount(d.total);
+    if(l&&typeof d.latestDownloads==="number")l.textContent=fmtCount(d.latestDownloads);
     if(g)g.textContent=d.latestTag||"";
-    if(r)r.textContent=fmtCount(d.releaseCount);
+    if(r&&typeof d.releaseCount==="number")r.textContent=fmtCount(d.releaseCount);
+    if(st&&typeof d.stars==="number")st.textContent=fmtCount(d.stars);
+    if(fk&&typeof d.forks==="number")fk.textContent=fmtCount(d.forks);
   }
-  var DL_CACHE="xd-dl-stats-v1",dlCached=null;
+  var DL_CACHE="xd-dl-stats-v2",dlCached=null;
   try{dlCached=JSON.parse(sessionStorage.getItem(DL_CACHE)||"null");}catch(e){}
-  if(dlCached&&typeof dlCached.total==="number"){
+  if(dlCached&&typeof dlCached.total==="number"&&typeof dlCached.stars==="number"){
     renderDlStats(dlCached);
   }else if(window.fetch){
-    fetch("https://api.github.com/repos/XD4RK-W4RR10R/GAISZip2Apk/releases?per_page=100",
-          {headers:{"Accept":"application/vnd.github+json"}})
-      .then(function(res){if(!res.ok)throw new Error("HTTP "+res.status);return res.json();})
+    var dlData={total:null,latestTag:"",latestDownloads:null,releaseCount:null,stars:null,forks:null};
+    var dlPending=2,dlOk=0;
+    function dlDone(ok){
+      if(ok)dlOk++;
+      if(--dlPending===0&&dlOk===2){
+        try{sessionStorage.setItem(DL_CACHE,JSON.stringify(dlData));}catch(e){}
+      }
+    }
+    function fetchJson(url){
+      return fetch(url,{headers:{"Accept":"application/vnd.github+json"}})
+        .then(function(res){if(!res.ok)throw new Error("HTTP "+res.status);return res.json();});
+    }
+    fetchJson("https://api.github.com/repos/XD4RK-W4RR10R/GAISZip2Apk/releases?per_page=100")
       .then(function(releases){
-        if(!Array.isArray(releases))return;
+        if(!Array.isArray(releases))throw new Error("bad releases");
         var published=releases.filter(function(r){return r&&!r.draft;});
         function assetDownloads(rel){
           return ((rel&&rel.assets)||[]).reduce(function(sum,a){
             return sum+(Number(a&&a.download_count)||0);},0);
         }
         var latest=published[0]||null;
-        var data={
-          total:published.reduce(function(sum,r){return sum+assetDownloads(r);},0),
-          latestTag:latest?(latest.tag_name||""):"",
-          latestDownloads:assetDownloads(latest),
-          releaseCount:published.length
-        };
-        renderDlStats(data);
-        try{sessionStorage.setItem(DL_CACHE,JSON.stringify(data));}catch(e){}
+        dlData.total=published.reduce(function(sum,r){return sum+assetDownloads(r);},0);
+        dlData.latestTag=latest?(latest.tag_name||""):"";
+        dlData.latestDownloads=assetDownloads(latest);
+        dlData.releaseCount=published.length;
+        renderDlStats(dlData);dlDone(true);
       })
-      .catch(function(){/* keep placeholders; page works without stats */});
+      .catch(function(){dlDone(false);/* keep placeholders; page works without stats */});
+    fetchJson("https://api.github.com/repos/XD4RK-W4RR10R/GAISZip2Apk")
+      .then(function(repo){
+        if(!repo||typeof repo.stargazers_count!=="number"||
+           typeof repo.forks_count!=="number")throw new Error("bad repo");
+        dlData.stars=repo.stargazers_count;
+        dlData.forks=repo.forks_count;
+        renderDlStats(dlData);dlDone(true);
+      })
+      .catch(function(){dlDone(false);/* keep placeholders; page works without stats */});
   }
 })();
 </script>
