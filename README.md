@@ -21,6 +21,8 @@
 
 **[⬇ Download latest release](https://github.com/XD4RK-W4RR10R/XDZip2Apk/releases/latest)** · **[🌐 Website](https://xd4rk-w4rr10r.github.io/XDZip2Apk/)** · **[📦 All releases](https://github.com/XD4RK-W4RR10R/XDZip2Apk/releases)**
 
+<img src="docs/readme-banner.jpg" alt="XD AI Studio — 3-step compilation workflow, flexible build architecture, AI auto-fix and APK utilities" width="100%">
+
 </div>
 
 ---
